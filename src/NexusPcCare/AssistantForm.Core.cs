@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -11,17 +12,39 @@ namespace NexusPcCare
     internal sealed partial class AssistantForm : Form
     {
         private const int WmNcHitTest = 0x0084;
+        private const int SbVert = 1;
         private const int HtLeft = 10, HtRight = 11, HtTop = 12, HtTopLeft = 13, HtTopRight = 14;
         private const int HtBottom = 15, HtBottomLeft = 16, HtBottomRight = 17;
-        private readonly MonitorService monitor = new MonitorService();
-        private readonly List<MessageEntry> messages = new List<MessageEntry>();
+        private const int ExpandedSidebarWidth = 240;
+        private const int CollapsedSidebarWidth = 64;
+        private List<MessageEntry> messages = new List<MessageEntry>();
         private readonly Panel viewport = new Panel();
-        private readonly Panel messageCanvas = new Panel();
-        private readonly Label scanStatus = new Label();
+        private Panel messageCanvas = new Panel();
         private Panel landingPanel;
         private Panel landingContent;
-        private Panel sidebarPanel;
         private TableLayoutPanel bodyLayout;
+        private Panel sidebarPanel;
+        private Panel headerBrandArea;
+        private Label headerBrandName;
+        private Label headerTitle;
+        private RoundedButton sidebarToggleButton;
+        private RoundedButton newChatButton;
+        private Label recentHeading;
+        private Panel recentItemsPanel;
+        private Label localStatus;
+        private readonly List<ConversationSession> conversations = new List<ConversationSession>();
+        private ConversationSession currentConversation;
+        private bool sidebarCollapsed;
+        private RoundedButton chatNavigation;
+        private RoundedButton monitorNavigation;
+        private RoundedButton settingsNavigation;
+        private RoundedButton nikoNavigation;
+        private ToolTip sidebarToolTip;
+        private RoundedButton attachmentButton;
+        private readonly List<string> composerAttachments = new List<string>();
+        private TableLayoutPanel mainLayout;
+        private RoundedPanel composerShell;
+        private ToolTip composerToolTip;
         private Label dashboardCpuValue;
         private Label dashboardMemoryValue;
         private Label dashboardDriveValue;
@@ -45,39 +68,118 @@ namespace NexusPcCare
         private Label workHintLabel;
         private RoundedButton workToggleButton;
         private bool workBusy;
-        private FileScanResult latestTemp;
-        private List<FileRecord> latestLarge = new List<FileRecord>();
-        private RecycleBinInfo latestRecycle;
-        private ScanOutcome lastScan;
         private Label progressMessage;
         private RoundedButton cancelScanButton;
-        private int borderRadius = 14;
+        private int borderRadius = 4;
+        private bool allowFinalClose;
 
         public AssistantForm()
         {
-            Text = "Nexus PC Care";
+            Text = "Clean";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
-            Size = new Size(Math.Min(1584, workArea.Width - 40), Math.Min(992, workArea.Height - 40));
-            MinimumSize = new Size(960, 680);
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Size = new Size(1200, 780);
+            MinimumSize = new Size(900, 600);
             BackColor = ChatPalette.Window;
             ForeColor = ChatPalette.Text;
-            Font = new Font("Segoe UI", 9F);
+            Font = UiTypography.BodyFont;
             DoubleBuffered = true;
 
             BuildWindow();
+            currentConversation = new ConversationSession(messageCanvas, messages);
+            conversations.Add(currentConversation);
             Padding = new Padding(6);
             ApplyWindowRegion();
-            Shown += delegate { AddWelcome(); };
+            Shown += delegate
+            {
+                AddWelcome();
+                SaveCurrentConversation();
+                RefreshRecentConversations();
+            };
+            FormClosing += HandleFormClosing;
             FormClosed += delegate
             {
                 chatGeneration++;
                 if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync();
                 if (companion != null && !companion.IsDisposed) companion.Close();
-                workSetup.Shutdown();
-                monitor.Dispose();
+                for (int i = 0; i < conversations.Count; i++)
+                {
+                    if (conversations[i].Canvas != null && !conversations[i].Canvas.IsDisposed
+                        && conversations[i].Canvas != messageCanvas)
+                        conversations[i].Canvas.Dispose();
+                }
+                if (sidebarToolTip != null) sidebarToolTip.Dispose();
+                if (composerToolTip != null) composerToolTip.Dispose();
             };
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            Rectangle workArea = Screen.FromHandle(Handle).WorkingArea;
+            int margin = Scale(32);
+            int availableWidth = Math.Max(Scale(280), workArea.Width - margin);
+            int availableHeight = Math.Max(Scale(400), workArea.Height - margin);
+            MinimumSize = new Size(Math.Min(Scale(900), availableWidth), Math.Min(Scale(600), availableHeight));
+            Size = new Size(
+                Math.Max(MinimumSize.Width, Math.Min(Scale(1200), availableWidth)),
+                Math.Max(MinimumSize.Height, Math.Min(Scale(780), availableHeight)));
+            CenterToScreen();
+            base.OnShown(e);
+        }
+
+        private void HandleFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (allowFinalClose) return;
+            if (workBusy)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this, "Work Setup is still changing system settings. Wait for it to finish, then close Clean so it can restore your previous settings.", "Work Setup in progress", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!workSetup.IsOn)
+            {
+                string message = workSetup.Shutdown();
+                if (!String.IsNullOrEmpty(message))
+                    MessageBox.Show(this, message, "Work Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            e.Cancel = true;
+            workBusy = true;
+            workSetup.EndKeepAwake();
+            UpdateWorkCard();
+            BackgroundWorker worker = new BackgroundWorker();
+            worker.DoWork += delegate(object state, DoWorkEventArgs args)
+            {
+                args.Result = workSetup.Shutdown();
+            };
+            worker.RunWorkerCompleted += delegate(object state, RunWorkerCompletedEventArgs args)
+            {
+                workBusy = false;
+                if (IsDisposed) return;
+                if (args.Error != null)
+                {
+                    MessageBox.Show(this, "Work Setup restoration failed: " + args.Error.Message, "Work Setup needs attention", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    UpdateWorkCard();
+                    return;
+                }
+                string message = args.Result as string;
+                if (workSetup.IsOn)
+                {
+                    MessageBox.Show(this, String.IsNullOrEmpty(message)
+                        ? "Work Setup could not restore every saved setting. Keep Clean open and try turning Work Setup off again."
+                        : message, "Work Setup needs attention", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    UpdateWorkCard();
+                    return;
+                }
+                if (!String.IsNullOrEmpty(message))
+                    MessageBox.Show(this, message, "Work Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                allowFinalClose = true;
+                Close();
+            };
+            worker.RunWorkerAsync();
         }
 
         private void BuildWindow()
@@ -88,25 +190,24 @@ namespace NexusPcCare
             root.Padding = Padding.Empty;
             root.ColumnCount = 1;
             root.RowCount = 2;
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(72)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(48)));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             Panel titlebar = BuildTitlebar();
-            TableLayoutPanel body = new TableLayoutPanel();
-            body.Dock = DockStyle.Fill;
-            body.Margin = Padding.Empty;
-            body.Padding = Padding.Empty;
-            body.ColumnCount = 2;
-            body.RowCount = 1;
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Scale(244)));
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            bodyLayout = body;
+            bodyLayout = new TableLayoutPanel();
+            bodyLayout.Dock = DockStyle.Fill;
+            bodyLayout.Margin = Padding.Empty;
+            bodyLayout.Padding = Padding.Empty;
+            bodyLayout.ColumnCount = 2;
+            bodyLayout.RowCount = 1;
+            bodyLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Scale(ExpandedSidebarWidth)));
+            bodyLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             sidebarPanel = BuildSidebar();
             TableLayoutPanel main = BuildMainPanel();
-            body.Controls.Add(sidebarPanel, 0, 0);
-            body.Controls.Add(main, 1, 0);
+            bodyLayout.Controls.Add(sidebarPanel, 0, 0);
+            bodyLayout.Controls.Add(main, 1, 0);
             root.Controls.Add(titlebar, 0, 0);
-            root.Controls.Add(body, 0, 1);
+            root.Controls.Add(bodyLayout, 0, 1);
             Controls.Add(root);
         }
 
@@ -118,22 +219,24 @@ namespace NexusPcCare
             Panel brandArea = new Panel();
             brandArea.BackColor = ChatPalette.Sidebar;
             brandArea.Location = Point.Empty;
-            brandArea.Size = new Size(Scale(244), Scale(72));
+            brandArea.Size = new Size(Scale(ExpandedSidebarWidth), Scale(48));
+            headerBrandArea = brandArea;
             brandArea.MouseDown += DragWindow;
             BrandMark brand = new BrandMark();
-            brand.Location = new Point(Scale(14), Scale(18));
-            brand.Size = new Size(Scale(36), Scale(36));
+            brand.Location = new Point(Scale(12), Scale(11));
+            brand.Size = new Size(Scale(26), Scale(26));
             brandArea.Controls.Add(brand);
             Label appName = new Label();
-            appName.Text = "Nexus PC";
+            appName.Text = "CLEAN";
             appName.ForeColor = ChatPalette.Text;
-            appName.Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold);
-            appName.Location = new Point(Scale(68), Scale(16));
-            appName.Size = new Size(Scale(150), Scale(40));
+            appName.Font = UiTypography.HeadingFont;
+            appName.Location = new Point(Scale(48), Scale(8));
+            appName.Size = new Size(Scale(120), Scale(32));
             appName.TextAlign = ContentAlignment.MiddleLeft;
             appName.BackColor = Color.Transparent;
             appName.MouseDown += DragWindow;
             brandArea.Controls.Add(appName);
+            headerBrandName = appName;
             Panel divider = new Panel();
             divider.BackColor = ChatPalette.Border;
             divider.Dock = DockStyle.Right;
@@ -141,48 +244,46 @@ namespace NexusPcCare
             brandArea.Controls.Add(divider);
             bar.Controls.Add(brandArea);
 
-            RoundedButton toggle = WindowButton("◫");
-            toggle.Location = new Point(Scale(272), Scale(18));
-            toggle.Size = new Size(Scale(38), Scale(36));
-            toggle.Click += delegate
-            {
-                if (sidebarPanel == null || bodyLayout == null) return;
-                bool show = !sidebarPanel.Visible;
-                sidebarPanel.Visible = show;
-                bodyLayout.ColumnStyles[0].Width = show ? Scale(244) : 0F;
-            };
-            bar.Controls.Add(toggle);
+            sidebarToggleButton = new RoundedButton();
+            sidebarToggleButton.IconGlyph = "menu";
+            sidebarToggleButton.FillColor = ChatPalette.Sidebar;
+            sidebarToggleButton.BorderColor = Color.Transparent;
+            sidebarToggleButton.Size = new Size(Scale(34), Scale(32));
+            sidebarToggleButton.Location = new Point(Scale(ExpandedSidebarWidth + 8), Scale(8));
+            sidebarToggleButton.Click += delegate { ToggleSidebar(); };
+            bar.Controls.Add(sidebarToggleButton);
+
             Label title = new Label();
-            title.Text = "Nexus Assistant";
-            title.ForeColor = ChatPalette.Text;
-            title.Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold);
-            title.Location = new Point(Scale(324), Scale(16));
-            title.Size = new Size(Scale(260), Scale(40));
+            title.Text = "Chat";
+            title.ForeColor = ChatPalette.Muted;
+            title.Font = UiTypography.SecondaryFont;
+            title.Location = new Point(Scale(ExpandedSidebarWidth + 50), Scale(8));
+            title.Size = new Size(Scale(220), Scale(32));
             title.TextAlign = ContentAlignment.MiddleLeft;
             title.BackColor = Color.Transparent;
             title.MouseDown += DragWindow;
             bar.Controls.Add(title);
+            headerTitle = title;
 
             RoundedButton runScan = new RoundedButton();
-            runScan.Text = "Run scan";
-            runScan.IconGlyph = "⛶";
+            runScan.Text = "Scan drive";
+            runScan.IconGlyph = "scan";
             runScan.Primary = true;
-            runScan.BorderColor = Color.FromArgb(95, 73, 132);
-            runScan.Size = new Size(Scale(134), Scale(42));
+            runScan.Size = new Size(Scale(116), Scale(32));
             runScan.Location = new Point(0, Scale(15));
-            runScan.CornerRadius = 9;
-            runScan.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+            runScan.CornerRadius = 1;
+            runScan.Font = UiTypography.ButtonFont;
             runScan.Click += delegate { BeginSystemDriveAnalysis(); };
             bar.Controls.Add(runScan);
 
-            RoundedButton minimize = WindowButton("–");
+            RoundedButton minimize = WindowButton("windowminimize", "Minimize");
             minimize.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            minimize.Location = new Point(Width - Scale(132), Scale(21));
+            minimize.Location = new Point(Width - Scale(126), Scale(8));
             minimize.Click += delegate { WindowState = FormWindowState.Minimized; };
             bar.Controls.Add(minimize);
-            RoundedButton maximize = WindowButton("□");
+            RoundedButton maximize = WindowButton("windowmaximize", "Maximize");
             maximize.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            maximize.Location = new Point(Width - Scale(88), Scale(21));
+            maximize.Location = new Point(Width - Scale(84), Scale(8));
             maximize.Click += delegate
             {
                 Screen screen = Screen.FromHandle(Handle);
@@ -192,33 +293,35 @@ namespace NexusPcCare
                 ApplyWindowRegion();
             };
             bar.Controls.Add(maximize);
-            RoundedButton close = WindowButton("×");
+            RoundedButton close = WindowButton("windowclose", "Close");
             close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            close.Location = new Point(Width - Scale(44), Scale(21));
+            close.Location = new Point(Width - Scale(42), Scale(8));
             close.Click += delegate { Close(); };
-            close.MouseEnter += delegate { close.FillColor = Color.FromArgb(128, 40, 40); };
+            close.MouseEnter += delegate { close.FillColor = ChatPalette.Hover; };
             close.MouseLeave += delegate { close.FillColor = ChatPalette.Sidebar; };
             bar.Controls.Add(close);
             bar.Resize += delegate
             {
-                close.Left = bar.ClientSize.Width - Scale(44);
-                maximize.Left = close.Left - Scale(44);
-                minimize.Left = maximize.Left - Scale(44);
-                runScan.Left = Math.Max(Scale(600), minimize.Left - runScan.Width - Scale(24));
+                close.Left = bar.ClientSize.Width - Scale(42);
+                maximize.Left = close.Left - Scale(42);
+                minimize.Left = maximize.Left - Scale(42);
+                runScan.Left = Math.Max(Scale(454), minimize.Left - runScan.Width - Scale(12));
+                UpdateSidebarChrome();
             };
             bar.MouseDown += DragWindow;
             return bar;
         }
 
-        private RoundedButton WindowButton(string text)
+        private RoundedButton WindowButton(string icon, string accessibleName)
         {
             RoundedButton button = new RoundedButton();
-            button.Text = text;
+            button.IconGlyph = icon;
+            button.AccessibleName = accessibleName;
             button.FillColor = ChatPalette.Sidebar;
-            button.Size = new Size(Scale(38), Scale(36));
-            button.Location = new Point(0, Scale(18));
-            button.CornerRadius = 7;
-            button.Font = new Font("Segoe UI", 12F);
+            button.Size = new Size(Scale(34), Scale(32));
+            button.Location = new Point(0, Scale(8));
+            button.CornerRadius = 1;
+            button.Font = UiTypography.ButtonFont;
             return button;
         }
 
@@ -234,124 +337,296 @@ namespace NexusPcCare
             sidebar.Controls.Add(edge);
 
             ToolTip tips = new ToolTip();
-            RoundedButton newChat = new RoundedButton();
-            newChat.Text = "New chat";
-            newChat.IconGlyph = "+";
-            newChat.TextAlign = ContentAlignment.MiddleLeft;
-            newChat.Padding = new Padding(Scale(14), 0, 0, 0);
-            newChat.FillColor = Color.FromArgb(31, 26, 43);
-            newChat.BorderColor = Color.FromArgb(77, 60, 105);
-            newChat.CornerRadius = 11;
-            newChat.Size = new Size(Scale(220), Scale(44));
-            newChat.Location = new Point(Scale(10), Scale(14));
-            newChat.Click += delegate { ResetChat(); };
-            sidebar.Controls.Add(newChat);
-            tips.SetToolTip(newChat, "Start a new chat");
+            sidebarToolTip = tips;
+            newChatButton = new RoundedButton();
+            newChatButton.Text = "New conversation";
+            newChatButton.IconGlyph = "chat";
+            newChatButton.TextAlign = ContentAlignment.MiddleLeft;
+            newChatButton.Padding = new Padding(Scale(10), 0, 0, 0);
+            newChatButton.FillColor = ChatPalette.Sidebar;
+            newChatButton.BorderColor = Color.Transparent;
+            newChatButton.CornerRadius = 2;
+            newChatButton.Size = new Size(Scale(220), Scale(36));
+            newChatButton.Location = new Point(Scale(10), Scale(12));
+            newChatButton.Click += delegate { SetNavigation("chat"); ResetChat(); };
+            sidebar.Controls.Add(newChatButton);
+            tips.SetToolTip(newChatButton, "Start a new conversation");
 
-            AddSidebarHeading(sidebar, "WORKSPACE", Scale(82));
-            AddNavButton(sidebar, tips, "◌", "Nexus Assistant", Scale(108), true, delegate { ResetChat(); });
-            AddNavButton(sidebar, tips, "▱", "System overview", Scale(158), false, delegate { ShowMonitor(); });
-            AddSidebarHeading(sidebar, "RECENT CHATS", Scale(226));
-            AddRecentChat(sidebar, tips, "What’s using my storage?", Scale(260), delegate { BeginSystemDriveAnalysis(); });
-            AddRecentChat(sidebar, tips, "Improve gaming performance", Scale(304), delegate { ShowPerformanceTips(); });
-
-            RoundedPanel device = new RoundedPanel();
-            device.FillColor = ChatPalette.Surface;
-            device.BorderColor = ChatPalette.Border;
-            device.CornerRadius = 11;
-            device.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
-            device.Location = new Point(Scale(10), -Scale(72));
-            device.Size = new Size(Scale(220), Scale(62));
-            device.Click += delegate { ShowSystemInfo(); };
-            Label deviceIcon = new Label();
-            deviceIcon.Text = "▣";
-            deviceIcon.ForeColor = ChatPalette.Muted;
-            deviceIcon.Font = new Font("Segoe UI Symbol", 16F);
-            deviceIcon.TextAlign = ContentAlignment.MiddleCenter;
-            deviceIcon.Location = new Point(Scale(10), Scale(12));
-            deviceIcon.Size = new Size(Scale(34), Scale(38));
-            deviceIcon.BackColor = Color.Transparent;
-            device.Controls.Add(deviceIcon);
-            Label deviceName = new Label();
-            deviceName.Text = "My PC";
-            deviceName.ForeColor = ChatPalette.Text;
-            deviceName.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
-            deviceName.Location = new Point(Scale(54), Scale(10));
-            deviceName.Size = new Size(Scale(125), Scale(22));
-            deviceName.BackColor = Color.Transparent;
-            device.Controls.Add(deviceName);
-            Label deviceStatus = new Label();
-            deviceStatus.Text = "● Local device";
-            deviceStatus.ForeColor = ChatPalette.Muted;
-            deviceStatus.Font = new Font("Segoe UI", 8.5F);
-            deviceStatus.Location = new Point(Scale(54), Scale(32));
-            deviceStatus.Size = new Size(Scale(130), Scale(20));
-            deviceStatus.BackColor = Color.Transparent;
-            device.Controls.Add(deviceStatus);
-            Label deviceArrow = new Label();
-            deviceArrow.Text = "›";
-            deviceArrow.ForeColor = ChatPalette.Muted;
-            deviceArrow.Font = new Font("Segoe UI", 16F);
-            deviceArrow.TextAlign = ContentAlignment.MiddleCenter;
-            deviceArrow.Location = new Point(Scale(188), Scale(15));
-            deviceArrow.Size = new Size(Scale(22), Scale(32));
-            deviceArrow.BackColor = Color.Transparent;
-            device.Controls.Add(deviceArrow);
-            sidebar.Controls.Add(device);
-            sidebar.Resize += delegate
+            chatNavigation = AddNavButton(sidebar, tips, "chat", "Chat", Scale(62), delegate
             {
-                device.Top = sidebar.ClientSize.Height - Scale(72);
-                device.Width = Math.Max(Scale(180), sidebar.ClientSize.Width - Scale(20));
-            };
+                SetNavigation("chat");
+                composerText.Focus();
+            });
+            monitorNavigation = AddNavButton(sidebar, tips, "monitor", "Monitor", Scale(106), delegate
+            {
+                SetNavigation("monitor");
+                ShowMonitor();
+            });
+            recentHeading = new Label();
+            recentHeading.Text = "RECENT";
+            recentHeading.ForeColor = ChatPalette.Quiet;
+            recentHeading.Font = UiTypography.CaptionFont;
+            recentHeading.Location = new Point(Scale(18), Scale(158));
+            recentHeading.Size = new Size(Scale(190), Scale(18));
+            recentHeading.BackColor = Color.Transparent;
+            sidebar.Controls.Add(recentHeading);
+
+            recentItemsPanel = new Panel();
+            recentItemsPanel.BackColor = ChatPalette.Sidebar;
+            recentItemsPanel.AutoScroll = true;
+            recentItemsPanel.Location = new Point(Scale(8), Scale(180));
+            recentItemsPanel.Size = new Size(Scale(224), Scale(120));
+            sidebar.Controls.Add(recentItemsPanel);
+
+            settingsNavigation = AddNavButton(sidebar, tips, "settings", "Settings", 0, delegate
+            {
+                SetNavigation("settings");
+                ShowWindowsTools();
+            });
+            nikoNavigation = AddNavButton(sidebar, tips, "niko", "Niko", 0, delegate { ShowCompanionCard(); });
+            localStatus = new Label();
+            localStatus.Text = "LOCAL ONLY · V1.6.0";
+            localStatus.ForeColor = ChatPalette.Quiet;
+            localStatus.Font = UiTypography.CaptionFont;
+            localStatus.Location = new Point(Scale(14), 0);
+            localStatus.Size = new Size(Scale(212), Scale(22));
+            localStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom | AnchorStyles.Right;
+            sidebar.Controls.Add(localStatus);
+            sidebar.Resize += delegate { LayoutSidebar(); };
+            SetNavigation("chat");
+            LayoutSidebar();
             return sidebar;
         }
 
-        private void AddSidebarHeading(Panel parent, string text, int y)
+        private void ToggleSidebar()
         {
-            Label heading = new Label();
-            heading.Text = text;
-            heading.ForeColor = ChatPalette.Muted;
-            heading.Font = new Font("Segoe UI Semibold", 8F, FontStyle.Bold);
-            heading.Location = new Point(Scale(16), y);
-            heading.Size = new Size(Scale(205), Scale(18));
-            heading.BackColor = Color.Transparent;
-            parent.Controls.Add(heading);
+            sidebarCollapsed = !sidebarCollapsed;
+            UpdateSidebarChrome();
         }
 
-        private void AddNavButton(Panel parent, ToolTip tips, string glyph, string label, int y, bool selected, EventHandler click)
+        private void UpdateSidebarChrome()
+        {
+            if (bodyLayout == null || sidebarPanel == null) return;
+            int width = Scale(sidebarCollapsed ? CollapsedSidebarWidth : ExpandedSidebarWidth);
+            bodyLayout.ColumnStyles[0].Width = width;
+            if (headerBrandArea != null) headerBrandArea.Width = width;
+            if (headerBrandName != null) headerBrandName.Visible = !sidebarCollapsed;
+            if (sidebarToggleButton != null) sidebarToggleButton.Left = width + Scale(8);
+            if (headerTitle != null) headerTitle.Left = width + Scale(50);
+            LayoutSidebar();
+        }
+
+        private void LayoutSidebar()
+        {
+            if (sidebarPanel == null || newChatButton == null) return;
+            int width = Math.Max(Scale(44), sidebarPanel.ClientSize.Width - Scale(20));
+            int height = sidebarPanel.ClientSize.Height;
+            newChatButton.SetBounds(Scale(10), Scale(12), width, Scale(36));
+            newChatButton.Text = sidebarCollapsed ? "" : "New conversation";
+            newChatButton.TextAlign = sidebarCollapsed ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
+            newChatButton.Padding = sidebarCollapsed ? Padding.Empty : new Padding(Scale(10), 0, 0, 0);
+            chatNavigation.SetBounds(Scale(10), Scale(62), width, Scale(38));
+            monitorNavigation.SetBounds(Scale(10), Scale(106), width, Scale(38));
+            nikoNavigation.SetBounds(Scale(10), Math.Max(Scale(150), height - Scale(118)), width, Scale(38));
+            settingsNavigation.SetBounds(Scale(10), Math.Max(Scale(150), height - Scale(74)), width, Scale(38));
+            foreach (RoundedButton button in new RoundedButton[] { chatNavigation, monitorNavigation, nikoNavigation, settingsNavigation })
+            {
+                if (button == null) continue;
+                string text = button == chatNavigation ? "Chat" : button == monitorNavigation ? "Monitor"
+                    : button == nikoNavigation ? "Niko" : "Settings";
+                button.Text = sidebarCollapsed ? "" : text;
+                button.TextAlign = sidebarCollapsed ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
+                button.Padding = sidebarCollapsed ? Padding.Empty : new Padding(Scale(10), 0, Scale(6), 0);
+            }
+            if (recentHeading != null)
+            {
+                recentHeading.Visible = !sidebarCollapsed;
+                recentHeading.Location = new Point(Scale(18), Scale(158));
+                recentHeading.Width = Math.Max(Scale(30), width - Scale(12));
+            }
+            if (recentItemsPanel != null)
+            {
+                recentItemsPanel.Visible = !sidebarCollapsed;
+                recentItemsPanel.SetBounds(Scale(8), Scale(180), Math.Max(Scale(40), width + Scale(4)),
+                    Math.Max(Scale(40), height - Scale(316)));
+            }
+            if (localStatus != null)
+            {
+                localStatus.Text = sidebarCollapsed ? "1.6" : "LOCAL ONLY · V1.6.0";
+                localStatus.TextAlign = sidebarCollapsed ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
+                localStatus.Left = Scale(12);
+                localStatus.Top = height - Scale(30);
+                localStatus.Width = Math.Max(Scale(32), width - Scale(4));
+            }
+        }
+
+        private void RefreshRecentConversations()
+        {
+            if (recentItemsPanel == null || recentItemsPanel.IsDisposed) return;
+            while (recentItemsPanel.Controls.Count > 0)
+            {
+                Control old = recentItemsPanel.Controls[0];
+                recentItemsPanel.Controls.RemoveAt(0);
+                old.Dispose();
+            }
+            int itemHeight = Scale(34);
+            int shown = 0;
+            for (int i = 0; i < conversations.Count; i++)
+            {
+                ConversationSession session = conversations[i];
+                if (session.Title == "New conversation") continue;
+                RoundedButton item = new RoundedButton();
+                item.Text = session.Title;
+                item.IconGlyph = "chat";
+                item.TextAlign = ContentAlignment.MiddleLeft;
+                item.Padding = new Padding(Scale(8), 0, Scale(4), 0);
+                item.Font = UiTypography.SmallFont;
+                item.FillColor = session == currentConversation ? ChatPalette.Surface : ChatPalette.Sidebar;
+                item.BorderColor = session == currentConversation ? ChatPalette.Border : Color.Transparent;
+                item.SetBounds(0, shown * itemHeight, recentItemsPanel.ClientSize.Width, Scale(31));
+                item.Click += delegate { ActivateConversation(session); };
+                if (sidebarToolTip != null) sidebarToolTip.SetToolTip(item, session.Title);
+                ContextMenuStrip menu = new ContextMenuStrip();
+                ToolStripMenuItem remove = new ToolStripMenuItem("Delete conversation");
+                remove.Click += delegate { DeleteConversation(session); };
+                menu.Items.Add(remove);
+                item.ContextMenuStrip = menu;
+                recentItemsPanel.Controls.Add(item);
+                shown++;
+            }
+            if (shown == 0 && !sidebarCollapsed)
+            {
+                Label empty = new Label();
+                empty.Text = "No conversations yet";
+                empty.ForeColor = ChatPalette.Quiet;
+                empty.Font = UiTypography.SmallFont;
+                empty.Location = new Point(Scale(8), Scale(5));
+                empty.Size = new Size(recentItemsPanel.ClientSize.Width - Scale(12), Scale(24));
+                empty.BackColor = Color.Transparent;
+                recentItemsPanel.Controls.Add(empty);
+            }
+            recentItemsPanel.AutoScrollMinSize = new Size(0, Math.Max(0, shown * itemHeight));
+        }
+
+        private void SaveCurrentConversation()
+        {
+            if (currentConversation == null) return;
+            currentConversation.Canvas = messageCanvas;
+            currentConversation.Messages = messages;
+            currentConversation.LandingPanel = landingPanel;
+            currentConversation.LandingContent = landingContent;
+            currentConversation.LastUsed = DateTime.Now;
+        }
+
+        private void SetCurrentConversationTitle(string prompt)
+        {
+            if (currentConversation == null) return;
+            currentConversation.LastUsed = DateTime.Now;
+            if (currentConversation.Title != "New conversation")
+            {
+                conversations.Remove(currentConversation);
+                conversations.Insert(0, currentConversation);
+                RefreshRecentConversations();
+                return;
+            }
+            string title = (prompt ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            if (title.Length > 34) title = title.Substring(0, 31).TrimEnd() + "...";
+            if (String.IsNullOrEmpty(title)) return;
+            currentConversation.Title = title;
+            currentConversation.LastUsed = DateTime.Now;
+            conversations.Remove(currentConversation);
+            conversations.Insert(0, currentConversation);
+            RefreshRecentConversations();
+        }
+
+        private void ActivateConversation(ConversationSession session)
+        {
+            if (session == null || session == currentConversation || session.Canvas == null || session.Canvas.IsDisposed) return;
+            if (diskWorker != null && diskWorker.IsBusy)
+            {
+                diskWorker.CancelAsync();
+                if (progressMessage != null && !progressMessage.IsDisposed)
+                    progressMessage.Text = "Scan cancelled because you switched conversations.";
+                if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Visible = false;
+            }
+            SaveCurrentConversation();
+            chatGeneration++;
+            viewport.Controls.Remove(messageCanvas);
+            currentConversation = session;
+            currentConversation.LastUsed = DateTime.Now;
+            conversations.Remove(currentConversation);
+            conversations.Insert(0, currentConversation);
+            messageCanvas = session.Canvas;
+            messages = session.Messages;
+            landingPanel = session.LandingPanel;
+            landingContent = session.LandingContent;
+            viewport.Controls.Add(messageCanvas);
+            composerText.Clear();
+            SetNavigation("chat");
+            ReflowMessages(true);
+            RefreshRecentConversations();
+        }
+
+        private void DeleteConversation(ConversationSession session)
+        {
+            if (session == null || !conversations.Contains(session)) return;
+            if (MessageBox.Show(this, "Delete this conversation from the current session?", "Delete conversation",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (session == currentConversation)
+            {
+                ConversationSession next = conversations.FirstOrDefault(delegate(ConversationSession item) { return item != session; });
+                if (next != null) ActivateConversation(next);
+                else
+                {
+                    if (messageCanvas.Parent == viewport) viewport.Controls.Remove(messageCanvas);
+                    conversations.Remove(session);
+                    if (session.Canvas != null && !session.Canvas.IsDisposed) session.Canvas.Dispose();
+                    currentConversation = null;
+                    ResetChat();
+                    return;
+                }
+            }
+            conversations.Remove(session);
+            if (session.Canvas != null && !session.Canvas.IsDisposed) session.Canvas.Dispose();
+            RefreshRecentConversations();
+        }
+
+        private RoundedButton AddNavButton(Panel parent, ToolTip tips, string icon, string label, int y, EventHandler click)
         {
             RoundedButton button = new RoundedButton();
             button.Text = label;
-            button.IconGlyph = glyph;
+            button.IconGlyph = icon;
             button.TextAlign = ContentAlignment.MiddleLeft;
-            button.Padding = new Padding(Scale(14), 0, Scale(6), 0);
-            button.Font = new Font("Segoe UI", 9.3F, FontStyle.Regular);
-            button.Size = new Size(Scale(220), Scale(44));
+            button.Padding = new Padding(Scale(10), 0, Scale(6), 0);
+            button.Font = UiTypography.SidebarFont;
+            button.Size = new Size(Scale(156), Scale(38));
             button.Location = new Point(Scale(10), y);
-            button.FillColor = selected ? Color.FromArgb(37, 34, 43) : ChatPalette.Sidebar;
-            button.BorderColor = Color.Transparent;
-            button.CornerRadius = 9;
-            button.ForeColor = selected ? ChatPalette.Text : ChatPalette.Muted;
-            button.AccentColor = selected ? ChatPalette.Accent : ChatPalette.Muted;
+            button.CornerRadius = 1;
             button.Click += click;
             tips.SetToolTip(button, label);
             parent.Controls.Add(button);
+            return button;
         }
 
-        private void AddRecentChat(Panel parent, ToolTip tips, string text, int y, EventHandler click)
+        private void SetNavigation(string destination)
         {
-            RoundedButton button = new RoundedButton();
-            button.Text = text;
-            button.IconGlyph = "◌";
-            button.TextAlign = ContentAlignment.MiddleLeft;
-            button.Padding = new Padding(Scale(14), 0, Scale(4), 0);
-            button.Font = new Font("Segoe UI", 8.7F);
-            button.FillColor = ChatPalette.Sidebar;
-            button.Size = new Size(Scale(220), Scale(40));
-            button.Location = new Point(Scale(10), y);
-            button.Click += click;
-            tips.SetToolTip(button, text);
-            parent.Controls.Add(button);
+            bool chat = destination == "chat";
+            bool monitor = destination == "monitor";
+            SetNavigationStyle(chatNavigation, chat);
+            SetNavigationStyle(monitorNavigation, monitor);
+            SetNavigationStyle(nikoNavigation, false);
+            SetNavigationStyle(settingsNavigation, destination == "settings");
+            if (headerTitle != null)
+                headerTitle.Text = chat ? "Chat" : monitor ? "Monitor" : destination == "settings" ? "Settings" : "Clean";
+        }
+
+        private static void SetNavigationStyle(RoundedButton button, bool selected)
+        {
+            if (button == null || button.IsDisposed) return;
+            button.FillColor = selected ? ChatPalette.Hover : ChatPalette.Sidebar;
+            button.BorderColor = selected ? ChatPalette.Border : Color.Transparent;
+            button.ForeColor = selected ? ChatPalette.Text : ChatPalette.Muted;
+            button.AccentColor = selected ? ChatPalette.Text : ChatPalette.Muted;
         }
 
         private RoundedButton SideButton(string text, int y, bool primary)
@@ -364,7 +639,7 @@ namespace NexusPcCare
             button.Size = new Size(Scale(226), Scale(40));
             button.FillColor = ChatPalette.Surface;
             button.Primary = primary;
-            button.CornerRadius = 12;
+            button.CornerRadius = 1;
             return button;
         }
 
@@ -383,11 +658,12 @@ namespace NexusPcCare
             main.BackColor = ChatPalette.Window;
             main.Padding = Padding.Empty;
             main.Margin = Padding.Empty;
+            mainLayout = main;
             main.ColumnCount = 1;
             main.RowCount = 3;
             main.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(78)));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(42)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(74)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(28)));
 
             viewport.Dock = DockStyle.Fill;
             viewport.BackColor = ChatPalette.Window;
@@ -396,16 +672,24 @@ namespace NexusPcCare
             viewport.Controls.Add(messageCanvas);
             messageCanvas.BackColor = ChatPalette.Window;
             messageCanvas.Location = Point.Empty;
-            viewport.Resize += delegate { ReflowMessages(); };
+            viewport.Resize += delegate
+            {
+                ReflowMessages(true);
+                HideViewportScrollBar();
+                viewport.Invalidate(true);
+            };
+            viewport.Layout += delegate { HideViewportScrollBar(); };
+            viewport.Scroll += delegate { HideViewportScrollBar(); };
 
+            composerToolTip = new ToolTip();
             Panel composer = BuildComposer();
             Panel foot = new Panel();
             foot.Dock = DockStyle.Fill;
             foot.BackColor = ChatPalette.Window;
             Label caption = new Label();
-            caption.Text = "Local PC data stays on this device  ·  scans run only when you start them";
+            caption.Text = "LOCAL ONLY · PC DATA STAYS ON THIS DEVICE";
             caption.ForeColor = ChatPalette.Muted;
-            caption.Font = new Font("Segoe UI", 8.5F);
+            caption.Font = UiTypography.CaptionFont;
             caption.Dock = DockStyle.Fill;
             caption.TextAlign = ContentAlignment.MiddleCenter;
             foot.Controls.Add(caption);
@@ -421,65 +705,139 @@ namespace NexusPcCare
             Panel composer = new Panel();
             composer.Dock = DockStyle.Fill;
             composer.BackColor = ChatPalette.Window;
-            RoundedPanel shell = new RoundedPanel();
-            shell.FillColor = ChatPalette.Bubble;
-            shell.BorderColor = ChatPalette.Border;
-            shell.CornerRadius = 15;
-            shell.Location = new Point(0, Scale(7));
-            shell.Size = new Size(Scale(748), Scale(58));
-            composer.Controls.Add(shell);
+            composerShell = new RoundedPanel();
+            composerShell.FillColor = ChatPalette.Bubble;
+            composerShell.BorderColor = ChatPalette.Border;
+            composerShell.CornerRadius = 2;
+            composerShell.Location = new Point(0, Scale(6));
+            composerShell.Size = new Size(Scale(720), Scale(58));
+            composer.Controls.Add(composerShell);
             composerText.BorderStyle = BorderStyle.None;
             composerText.Multiline = true;
-            composerText.AcceptsReturn = false;
+            composerText.AcceptsReturn = true;
             composerText.WordWrap = true;
             composerText.ScrollBars = ScrollBars.None;
             composerText.BackColor = ChatPalette.Bubble;
             composerText.ForeColor = ChatPalette.Text;
-            composerText.Font = new Font("Segoe UI", 10F);
-            composerText.Location = new Point(Scale(18), Scale(13));
-            composerText.Size = new Size(shell.Width - Scale(82), Scale(32));
+            composerText.Font = UiTypography.BodyFont;
+            composerText.Location = new Point(Scale(48), Scale(10));
+            composerText.Size = new Size(composerShell.Width - Scale(104), Scale(38));
             composerText.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             composerText.KeyDown += delegate(object sender, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Enter && !e.Shift)
+                if (e.KeyCode == Keys.Enter && !e.Shift && !e.Control)
                 {
                     e.SuppressKeyPress = true;
                     SendPrompt();
                 }
             };
-            composerText.TextChanged += delegate { composerHint.Visible = String.IsNullOrEmpty(composerText.Text); };
-            shell.Controls.Add(composerText);
+            composerText.TextChanged += delegate { UpdateComposerLayout(); };
+            composerShell.Controls.Add(composerText);
             composerHint.Text = "Ask anything about your PC...";
             composerHint.ForeColor = ChatPalette.Muted;
-            composerHint.Font = new Font("Segoe UI", 10F);
+            composerHint.Font = UiTypography.BodyFont;
             composerHint.Location = composerText.Location;
-            composerHint.Size = new Size(composerText.Width, Scale(30));
-            composerHint.BackColor = ChatPalette.Bubble;
+            composerHint.Size = new Size(composerText.Width, Scale(38));
+            composerHint.BackColor = Color.Transparent;
             composerHint.Cursor = Cursors.IBeam;
             composerHint.Click += delegate { composerText.Focus(); };
-            shell.Controls.Add(composerHint);
+            composerShell.Controls.Add(composerHint);
             composerHint.BringToFront();
-            sendButton.Text = "↑";
+
+            attachmentButton = new RoundedButton();
+            attachmentButton.IconGlyph = "attachment";
+            attachmentButton.AccessibleName = "Attach files";
+            attachmentButton.Size = new Size(Scale(34), Scale(34));
+            attachmentButton.Location = new Point(Scale(8), Scale(12));
+            attachmentButton.CornerRadius = 1;
+            attachmentButton.FillColor = ChatPalette.Bubble;
+            attachmentButton.Click += delegate { AttachFiles(); };
+            composerShell.Controls.Add(attachmentButton);
+            if (composerToolTip != null) composerToolTip.SetToolTip(attachmentButton, "Attach files (stored locally)");
+
+            sendButton.Text = "";
+            sendButton.IconGlyph = "send";
             sendButton.Primary = true;
-            sendButton.Size = new Size(Scale(42), Scale(42));
-            sendButton.CornerRadius = 10;
-            sendButton.Font = new Font("Segoe UI Semibold", 13F, FontStyle.Bold);
-            sendButton.Location = new Point(shell.Width - Scale(50), Scale(8));
+            sendButton.Size = new Size(Scale(34), Scale(34));
+            sendButton.CornerRadius = 1;
+            sendButton.Location = new Point(composerShell.Width - Scale(42), Scale(12));
             sendButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             sendButton.Click += delegate { SendPrompt(); };
-            shell.Controls.Add(sendButton);
-            shell.Resize += delegate
+            composerShell.Controls.Add(sendButton);
+            composerShell.Resize += delegate
             {
-                composerText.Width = Math.Max(Scale(100), shell.ClientSize.Width - Scale(82));
+                composerText.Width = Math.Max(Scale(100), composerShell.ClientSize.Width - Scale(104));
                 composerHint.Width = composerText.Width;
-                sendButton.Left = shell.ClientSize.Width - sendButton.Width - Scale(8);
+                sendButton.Left = composerShell.ClientSize.Width - sendButton.Width - Scale(8);
+                UpdateComposerLayout();
             };
             composer.Resize += delegate
             {
-                shell.Width = Math.Min(Scale(748), Math.Max(Scale(360), composer.ClientSize.Width - Scale(48)));
-                shell.Left = (composer.ClientSize.Width - shell.Width) / 2;
+                composerShell.Width = Math.Min(Scale(720), Math.Max(Scale(260), composer.ClientSize.Width - Scale(28)));
+                composerShell.Left = (composer.ClientSize.Width - composerShell.Width) / 2;
             };
             return composer;
+        }
+
+        private void UpdateComposerLayout()
+        {
+            if (composerShell == null || composerText.IsDisposed) return;
+            composerHint.Visible = String.IsNullOrEmpty(composerText.Text);
+            int lineHeight = TextRenderer.MeasureText("Ag", composerText.Font).Height;
+            string value = String.IsNullOrEmpty(composerText.Text) ? "Ag" : composerText.Text;
+            int availableWidth = Math.Max(Scale(120), composerText.Width);
+            Size measured = TextRenderer.MeasureText(value, composerText.Font,
+                new Size(availableWidth, Scale(500)),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+            int maxHeight = Scale(118);
+            int contentHeight = Math.Max(lineHeight + Scale(4), measured.Height);
+            int desiredShellHeight = Math.Min(maxHeight, Math.Max(Scale(58), contentHeight + Scale(24)));
+            if (composerShell.Height != desiredShellHeight)
+            {
+                composerShell.Height = desiredShellHeight;
+                composerShell.Top = Scale(6);
+                if (mainLayout != null && mainLayout.RowStyles.Count > 1)
+                    mainLayout.RowStyles[1].Height = desiredShellHeight + Scale(16);
+            }
+            int textHeight = Math.Max(lineHeight + Scale(4), composerShell.ClientSize.Height - Scale(20));
+            composerText.Height = textHeight;
+            composerHint.Height = textHeight;
+            composerText.ScrollBars = contentHeight > textHeight ? ScrollBars.Vertical : ScrollBars.None;
+            attachmentButton.Top = composerShell.ClientSize.Height - attachmentButton.Height - Scale(10);
+            sendButton.Top = composerShell.ClientSize.Height - sendButton.Height - Scale(10);
+        }
+
+        private void AttachFiles()
+        {
+            using (OpenFileDialog dialog = new OpenFileDialog())
+            {
+                dialog.Title = "Attach local files";
+                dialog.Filter = "All files (*.*)|*.*";
+                dialog.Multiselect = true;
+                dialog.CheckFileExists = true;
+                dialog.RestoreDirectory = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                for (int i = 0; i < dialog.FileNames.Length; i++)
+                {
+                    string path = dialog.FileNames[i];
+                    if (!composerAttachments.Contains(path, StringComparer.OrdinalIgnoreCase))
+                        composerAttachments.Add(path);
+                }
+            }
+            UpdateAttachmentButton();
+        }
+
+        private void UpdateAttachmentButton()
+        {
+            if (attachmentButton == null || attachmentButton.IsDisposed) return;
+            string count = composerAttachments.Count == 0 ? "" : " (" + composerAttachments.Count + ")";
+            attachmentButton.AccessibleName = "Attach files" + count;
+            if (composerToolTip != null)
+                composerToolTip.SetToolTip(attachmentButton, composerAttachments.Count == 0
+                    ? "Attach files (stored locally)"
+                    : composerAttachments.Count + " file(s) attached locally");
+            attachmentButton.ForeColor = composerAttachments.Count == 0 ? ChatPalette.Muted : ChatPalette.Text;
+            attachmentButton.Invalidate();
         }
 
         private void DragWindow(object sender, MouseEventArgs e)
@@ -518,7 +876,7 @@ namespace NexusPcCare
             base.OnResize(e);
             Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : 6);
             ApplyWindowRegion();
-            ReflowMessages();
+            ReflowMessages(true);
         }
 
         private void ApplyWindowRegion()
@@ -531,29 +889,65 @@ namespace NexusPcCare
 
         private void ResetChat()
         {
+            SetNavigation("chat");
+            if (currentConversation != null && currentConversation.Messages.Count == 0
+                && currentConversation.Title == "New conversation")
+            {
+                composerText.Clear();
+                composerText.Focus();
+                return;
+            }
+            if (diskWorker != null && diskWorker.IsBusy)
+            {
+                diskWorker.CancelAsync();
+                if (progressMessage != null && !progressMessage.IsDisposed)
+                    progressMessage.Text = "Scan cancelled because you started a new conversation.";
+                if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Visible = false;
+            }
+            SaveCurrentConversation();
             chatGeneration++;
-            if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync();
             progressMessage = null;
             cancelScanButton = null;
-            messages.Clear();
+            if (messageCanvas.Parent == viewport) viewport.Controls.Remove(messageCanvas);
+            messages = new List<MessageEntry>();
+            messageCanvas = new Panel();
+            messageCanvas.BackColor = ChatPalette.Window;
+            messageCanvas.Location = Point.Empty;
+            viewport.Controls.Add(messageCanvas);
             landingPanel = null;
             landingContent = null;
-            while (messageCanvas.Controls.Count > 0) messageCanvas.Controls[0].Dispose();
-            messageCanvas.Height = 1;
-            latestTemp = null;
-            latestLarge.Clear();
-            lastScan = null;
+            currentConversation = new ConversationSession(messageCanvas, messages);
+            conversations.Insert(0, currentConversation);
             AddWelcome();
+            SaveCurrentConversation();
             composerText.Clear();
-            scanStatus.Text = "";
+            RefreshRecentConversations();
+            ReflowMessages();
+        }
+
+        private bool IsCurrentChat(int generation)
+        {
+            return !IsDisposed && generation == chatGeneration;
         }
 
         private void SendPrompt()
         {
             string text = composerText.Text.Trim();
-            if (String.IsNullOrWhiteSpace(text)) return;
+            bool hasText = !String.IsNullOrWhiteSpace(text);
+            if (!hasText && composerAttachments.Count == 0) return;
+            List<string> attachedFiles = new List<string>(composerAttachments);
+            composerAttachments.Clear();
+            UpdateAttachmentButton();
+            SetNavigation("chat");
             composerText.Clear();
-            AddUserText(text);
+            if (hasText) AddUserText(text);
+            else AddUserText("Files attached");
+            AddUserAttachments(attachedFiles);
+            if (!hasText)
+            {
+                AddAssistantText("Files stay on this device. Clean's PC-maintenance commands do not read file contents.");
+                return;
+            }
             suppressEcho = true;
             string request = text.ToLowerInvariant();
             if (request.Contains("duplicate")) BeginDuplicateScan();
@@ -576,34 +970,45 @@ namespace NexusPcCare
 
         private bool suppressEcho;
 
-        private void ReflowMessages()
+        private void ReflowMessages(bool preserveScroll = false)
         {
             if (viewport.IsDisposed || messageCanvas.IsDisposed || !viewport.IsHandleCreated) return;
+            int previousScroll = Math.Abs(viewport.AutoScrollPosition.Y);
+            int previousMaximum = Math.Max(0, messageCanvas.Height - viewport.ClientSize.Height);
+            bool wasAtBottom = previousMaximum - previousScroll <= Scale(32);
             int width = Math.Max(300, viewport.ClientSize.Width - (viewport.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0));
             if (messages.Count == 0 && landingPanel != null && !landingPanel.IsDisposed)
             {
-                viewport.AutoScroll = false;
                 messageCanvas.Location = Point.Empty;
                 messageCanvas.Width = Math.Max(1, viewport.ClientSize.Width);
-                messageCanvas.Height = Math.Max(1, viewport.ClientSize.Height);
-                landingPanel.Size = messageCanvas.Size;
-                viewport.AutoScrollMinSize = Size.Empty;
+                landingPanel.Size = new Size(messageCanvas.Width, Math.Max(1, viewport.ClientSize.Height));
+                LayoutLandingPanel();
+                messageCanvas.Height = Math.Max(viewport.ClientSize.Height, landingContent.Height + Scale(48));
+                landingPanel.Height = messageCanvas.Height;
+                bool needsScroll = messageCanvas.Height > viewport.ClientSize.Height;
+                viewport.AutoScroll = needsScroll;
+                viewport.AutoScrollMinSize = needsScroll ? new Size(messageCanvas.Width, messageCanvas.Height) : Size.Empty;
                 viewport.AutoScrollPosition = Point.Empty;
                 LayoutLandingPanel();
+                HideViewportScrollBar();
                 return;
             }
 
             viewport.AutoScroll = true;
+            int columnWidth = Math.Min(width, Scale(1200));
+            int columnLeft = (width - columnWidth) / 2;
             int y = Scale(18);
             for (int i = 0; i < messages.Count; i++)
             {
                 MessageEntry entry = messages[i];
-                int available = Math.Max(Scale(300), width - Scale(80));
+                int available = Math.Max(Scale(280), columnWidth - Scale(80));
                 int cardWidth = entry.FillColumn
                     ? Math.Min(entry.MaximumWidth, available)
                     : Math.Min(entry.Control.Width, Math.Min(entry.IsUser ? Scale(610) : Scale(860), available));
                 entry.Control.Width = cardWidth;
-                entry.Control.Left = entry.IsUser ? Math.Max(Scale(32), width - cardWidth - Scale(35)) : (entry.Centered ? Math.Max(Scale(24), (width - cardWidth) / 2) : entry.LeftInset);
+                entry.Control.Left = entry.IsUser
+                    ? columnLeft + Math.Max(Scale(32), columnWidth - cardWidth - Scale(35))
+                    : columnLeft + (entry.Centered ? Math.Max(Scale(24), (columnWidth - cardWidth) / 2) : entry.LeftInset);
                 entry.BaseTop = y;
                 entry.Control.Top = y + entry.Offset;
                 y += entry.Control.Height + entry.SpacingAfter;
@@ -611,7 +1016,16 @@ namespace NexusPcCare
             messageCanvas.Width = width;
             messageCanvas.Height = Math.Max(viewport.ClientSize.Height, y + Scale(10));
             viewport.AutoScrollMinSize = new Size(width, y + Scale(10));
-            viewport.AutoScrollPosition = new Point(0, Math.Max(0, y - viewport.ClientSize.Height));
+            int maximumScroll = Math.Max(0, y + Scale(10) - viewport.ClientSize.Height);
+            int nextScroll = preserveScroll && !wasAtBottom ? Math.Min(previousScroll, maximumScroll) : maximumScroll;
+            viewport.AutoScrollPosition = new Point(0, nextScroll);
+            HideViewportScrollBar();
+        }
+
+        private void HideViewportScrollBar()
+        {
+            if (viewport.IsHandleCreated)
+                ShowScrollBar(viewport.Handle, SbVert, false);
         }
 
         // DPI helper -- scales a 96-dpi pixel value to the form's current DPI
@@ -657,6 +1071,25 @@ namespace NexusPcCare
         [DllImport("gdi32.dll")] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
         [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+        [DllImport("user32.dll")] private static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
+
+        private sealed class ConversationSession
+        {
+            public string Title;
+            public Panel Canvas;
+            public List<MessageEntry> Messages;
+            public Panel LandingPanel;
+            public Panel LandingContent;
+            public DateTime LastUsed;
+
+            public ConversationSession(Panel canvas, List<MessageEntry> entries)
+            {
+                Title = "New conversation";
+                Canvas = canvas;
+                Messages = entries;
+                LastUsed = DateTime.Now;
+            }
+        }
 
         private sealed class MessageEntry { public Control Control; public bool IsUser; public bool Centered; public bool FillColumn; public int LeftInset; public int SpacingAfter; public int MaximumWidth; public int BaseTop; public int Offset; }
         private sealed class ScanOutcome { public string Root; public FileScanResult Large; public FileScanResult Temp; public RecycleBinInfo Recycle; public DateTime Cutoff; }

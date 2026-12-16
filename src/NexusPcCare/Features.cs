@@ -25,6 +25,7 @@ namespace NexusPcCare
                 root = dialog.SelectedPath;
             }
             AddUserText("Find duplicates in " + root);
+            int generation = chatGeneration;
             BackgroundWorker worker = new BackgroundWorker();
             worker.WorkerSupportsCancellation = true;
             AddAssistantCard("Looking for duplicates", "Comparing file contents on this PC. Large folders take a while.", Scale(126), delegate(RoundedPanel card)
@@ -34,26 +35,37 @@ namespace NexusPcCare
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
             {
                 // passes cancellation token so inner hashing loop can be cancelled
-                List<List<FileRecord>> groups = DuplicateFinder.Find(root, delegate { return worker.CancellationPending; });
-                if (worker.CancellationPending) e.Cancel = true; else e.Result = groups;
+                int skipped;
+                List<List<FileRecord>> groups = DuplicateFinder.Find(root, delegate { return worker.CancellationPending; }, out skipped);
+                if (worker.CancellationPending) e.Cancel = true;
+                else e.Result = new DuplicateScanOutcome(groups, skipped);
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                if (IsDisposed) return;
+                if (diskWorker == worker) diskWorker = null;
+                if (!IsCurrentChat(generation)) return;
                 if (e.Cancelled) { AddAssistantText("Duplicate check cancelled."); return; }
                 if (e.Error != null) { AddAssistantText("The duplicate check could not finish: " + e.Error.Message); return; }
-                ShowDuplicates((List<List<FileRecord>>)e.Result);
+                DuplicateScanOutcome result = (DuplicateScanOutcome)e.Result;
+                ShowDuplicates(result.Groups, result.SkippedCount);
             };
             diskWorker = worker;
             worker.RunWorkerAsync();
         }
 
-        private void ShowDuplicates(List<List<FileRecord>> groups)
+        private void ShowDuplicates(List<List<FileRecord>> groups, int skippedCount)
         {
-            if (groups.Count == 0) { AddAssistantText("No duplicate files of 1 MB or more were found in the files I could read."); return; }
+            if (groups.Count == 0)
+            {
+                AddAssistantText("No duplicate files of 1 MB or more were found in the files I could read."
+                    + (skippedCount > 0 ? " " + skippedCount + " file(s) or folder(s) could not be checked." : ""));
+                return;
+            }
             long extra = groups.Sum(delegate(List<FileRecord> g) { return g[0].SizeBytes * (g.Count - 1); });
             int count = Math.Min(8, groups.Count);
-            AddAssistantCard(groups.Count + " sets of duplicates · " + FormatBytes(extra) + " in extra copies", "Showing the biggest. Check each copy yourself; some apps need their own.", Scale(96) + count * Scale(36), delegate(RoundedPanel card)
+            string description = "Showing the biggest. Check each copy yourself; some apps need their own."
+                + (skippedCount > 0 ? " " + skippedCount + " file(s) or folder(s) could not be checked." : "");
+            AddAssistantCard(groups.Count + " sets of duplicates · " + FormatBytes(extra) + " in extra copies", description, Scale(96) + count * Scale(36), delegate(RoundedPanel card)
             {
                 for (int i = 0; i < count; i++)
                 {
@@ -73,6 +85,7 @@ namespace NexusPcCare
         private void ShowSystemInfo()
         {
             AddUserText("Show my system info");
+            int generation = chatGeneration;
             // SystemReport.Build() calls WMI; run on a background thread to avoid blocking the UI
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
@@ -81,7 +94,7 @@ namespace NexusPcCare
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                if (IsDisposed) return;
+                if (!IsCurrentChat(generation)) return;
                 if (e.Error != null) { AddAssistantText("System info could not be read: " + e.Error.Message); return; }
                 string info = (string)e.Result;
                 int lines = info.Split('\n').Length;
@@ -102,24 +115,27 @@ namespace NexusPcCare
         {
             using (SaveFileDialog dialog = new SaveFileDialog())
             {
-                dialog.FileName = "Nexus report " + DateTime.Now.ToString("yyyy-MM-dd") + ".txt";
+                dialog.FileName = "Clean report " + DateTime.Now.ToString("yyyy-MM-dd") + ".txt";
                 dialog.Filter = "Text file|*.txt";
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 string path = dialog.FileName;
+                int generation = chatGeneration;
                 // SystemReport.Build() uses WMI; run on background thread
                 BackgroundWorker worker = new BackgroundWorker();
                 worker.DoWork += delegate(object sender, DoWorkEventArgs e)
                 {
-                    MonitorSnapshot s = monitor.ReadSnapshot();
-                    StringBuilder report = new StringBuilder("Nexus PC Care report, " + DateTime.Now + "\r\n\r\n");
+                    MonitorSnapshot snapshot;
+                    using (MonitorService reportMonitor = new MonitorService())
+                        snapshot = reportMonitor.ReadSnapshot();
+                    StringBuilder report = new StringBuilder("Clean PC report, " + DateTime.Now + "\r\n\r\n");
                     report.AppendLine(SystemReport.Build().Replace("\n", "\r\n"));
-                    report.AppendLine("Memory in use: " + s.MemoryPercent.ToString("F0") + "%");
-                    report.AppendLine("System drive full: " + s.DrivePercent.ToString("F0") + "%");
+                    report.AppendLine("Memory in use: " + (snapshot.MemoryTotalGb > 0 ? snapshot.MemoryPercent.ToString("F0") + "%" : "not reported"));
+                    report.AppendLine("System drive full: " + (snapshot.DriveTotalGb > 0 ? snapshot.DrivePercent.ToString("F0") + "%" : "not reported"));
                     File.WriteAllText(path, report.ToString(), Encoding.UTF8);
                 };
                 worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
                 {
-                    if (IsDisposed) return;
+                    if (!IsCurrentChat(generation)) return;
                     if (e.Error != null) { AddAssistantText("The report could not be saved: " + e.Error.Message); return; }
                     AddAssistantText("Report saved to " + path);
                 };
@@ -130,8 +146,9 @@ namespace NexusPcCare
 
     internal static class DuplicateFinder
     {
-        public static List<List<FileRecord>> Find(string root, Func<bool> cancelled)
+        public static List<List<FileRecord>> Find(string root, Func<bool> cancelled, out int skippedCount)
         {
+            skippedCount = 0;
             Dictionary<long, List<FileRecord>> bySize = new Dictionary<long, List<FileRecord>>();
             Stack<string> pending = new Stack<string>();
             pending.Push(root);
@@ -141,18 +158,28 @@ namespace NexusPcCare
                 try
                 {
                     foreach (string dir in Directory.GetDirectories(folder))
-                        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0) pending.Push(dir);
+                    {
+                        try
+                        {
+                            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0) pending.Push(dir);
+                        }
+                        catch { skippedCount++; }
+                    }
                     foreach (string file in Directory.GetFiles(folder))
                     {
-                        FileInfo f = new FileInfo(file);
-                        if (f.Length < 1024 * 1024) continue;
-                        if (!bySize.ContainsKey(f.Length)) bySize[f.Length] = new List<FileRecord>();
-                        FileRecord r = new FileRecord();
-                        r.Path = f.FullName; r.SizeBytes = f.Length; r.Modified = f.LastWriteTime;
-                        bySize[f.Length].Add(r);
+                        try
+                        {
+                            FileInfo f = new FileInfo(file);
+                            if (f.Length < 1024 * 1024) continue;
+                            if (!bySize.ContainsKey(f.Length)) bySize[f.Length] = new List<FileRecord>();
+                            FileRecord r = new FileRecord();
+                            r.Path = f.FullName; r.SizeBytes = f.Length; r.Modified = f.LastWriteTime;
+                            bySize[f.Length].Add(r);
+                        }
+                        catch { skippedCount++; }
                     }
                 }
-                catch { }
+                catch { skippedCount++; }
             }
             List<List<FileRecord>> result = new List<List<FileRecord>>();
             foreach (List<FileRecord> same in bySize.Values.Where(delegate(List<FileRecord> l) { return l.Count > 1; }))
@@ -171,11 +198,23 @@ namespace NexusPcCare
                             byHash[key].Add(r);
                         }
                     }
-                    catch { }
+                    catch { skippedCount++; }
                 }
                 result.AddRange(byHash.Values.Where(delegate(List<FileRecord> l) { return l.Count > 1; }));
             }
             return result.OrderByDescending(delegate(List<FileRecord> g) { return g[0].SizeBytes * (g.Count - 1); }).ToList();
+        }
+    }
+
+    internal sealed class DuplicateScanOutcome
+    {
+        public List<List<FileRecord>> Groups;
+        public int SkippedCount;
+
+        public DuplicateScanOutcome(List<List<FileRecord>> groups, int skippedCount)
+        {
+            Groups = groups;
+            SkippedCount = skippedCount;
         }
     }
 
@@ -195,7 +234,7 @@ namespace NexusPcCare
                 TimeSpan up = DateTime.Now - ManagementDateTimeConverter.ToDateTime(Query("Win32_OperatingSystem", "LastBootUpTime"));
                 lines.Add("Running for: " + (int)up.TotalDays + " days " + up.Hours + " hours");
             }
-            catch { }
+            catch { lines.Add("Running for: not reported"); }
             float battery = SystemInformation.PowerStatus.BatteryLifePercent;
             if (battery >= 0 && battery <= 1) lines.Add("Battery: " + (battery * 100).ToString("F0") + "%");
             return String.Join("\n", lines.ToArray());

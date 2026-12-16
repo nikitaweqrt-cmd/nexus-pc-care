@@ -69,51 +69,40 @@ namespace NexusPcCare
         {
             List<StartupItem> items = new List<StartupItem>();
             StartupState state = LoadXml<StartupState>(StartupStatePath) ?? new StartupState();
-
-            try
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                if (key != null)
                 {
-                    if (key != null)
+                    foreach (string name in key.GetValueNames())
                     {
-                        foreach (string name in key.GetValueNames())
-                        {
-                            string id = "Run|" + name;
-                            
-                            StartupItem item = new StartupItem();
-                            item.Id = id;
-                            item.Name = name;
-                            item.Source = "User Run key";
-                            item.Command = Convert.ToString(key.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames));
-                            item.ValueKind = key.GetValueKind(name);
-                            item.Enabled = true;
-                            items.Add(item);
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            string startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-            try
-            {
-                if (Directory.Exists(startupFolder))
-                {
-                    foreach (string file in Directory.GetFiles(startupFolder))
-                    {
-                        string id = "Folder|" + file;
-                        
+                        string id = "Run|" + name;
                         StartupItem item = new StartupItem();
                         item.Id = id;
-                        item.Name = Path.GetFileNameWithoutExtension(file);
-                        item.Source = "Startup folder";
-                        item.OriginalPath = file;
+                        item.Name = name;
+                        item.Source = "User Run key";
+                        item.Command = Convert.ToString(key.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames));
+                        item.ValueKind = key.GetValueKind(name);
                         item.Enabled = true;
                         items.Add(item);
                     }
                 }
             }
-            catch { }
+
+            string startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (Directory.Exists(startupFolder))
+            {
+                foreach (string file in Directory.GetFiles(startupFolder))
+                {
+                    string id = "Folder|" + file;
+                    StartupItem item = new StartupItem();
+                    item.Id = id;
+                    item.Name = Path.GetFileNameWithoutExtension(file);
+                    item.Source = "Startup folder";
+                    item.OriginalPath = file;
+                    item.Enabled = true;
+                    items.Add(item);
+                }
+            }
 
             foreach (StartupItem disabled in state.Items)
             {
@@ -128,12 +117,12 @@ namespace NexusPcCare
         {
             error = null;
             if (item == null) { error = "Select a startup item first."; return false; }
-            StartupState state = LoadXml<StartupState>(StartupStatePath) ?? new StartupState();
-            StartupItem saved = state.Items.FirstOrDefault(delegate(StartupItem x) { return String.Equals(x.Id, item.Id, StringComparison.OrdinalIgnoreCase); });
             if (enabled == item.Enabled) return true;
 
             try
             {
+                StartupState state = LoadXml<StartupState>(StartupStatePath) ?? new StartupState();
+                StartupItem saved = state.Items.FirstOrDefault(delegate(StartupItem x) { return String.Equals(x.Id, item.Id, StringComparison.OrdinalIgnoreCase); });
                 if (!enabled)
                 {
                     StartupItem backup = Clone(item);
@@ -227,10 +216,10 @@ namespace NexusPcCare
         public static bool RestoreAppearance(out string error)
         {
             error = null;
-            AppearanceBackup backup = LoadXml<AppearanceBackup>(AppearancePath);
-            if (backup == null || !backup.Captured) { error = "No saved previous appearance was found."; return false; }
             try
             {
+                AppearanceBackup backup = LoadXml<AppearanceBackup>(AppearancePath);
+                if (backup == null || !backup.Captured) { error = "No saved previous appearance was found."; return false; }
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PersonalizeKeyPath))
                 {
                     RestoreValue(key, "AppsUseLightTheme", backup.HasAppsTheme, backup.AppsTheme);
@@ -263,14 +252,10 @@ namespace NexusPcCare
         private static bool TryReadDword(RegistryKey key, string name, out int value)
         {
             value = 0;
-            try
-            {
-                object raw = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                if (raw == null) return false;
-                value = Convert.ToInt32(raw);
-                return true;
-            }
-            catch { return false; }
+            object raw = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (raw == null) return false;
+            value = Convert.ToInt32(raw);
+            return true;
         }
 
         private static void RestoreValue(RegistryKey key, string name, bool existed, int value)
@@ -353,10 +338,10 @@ namespace NexusPcCare
         public static bool RestorePowerPlan(out string error)
         {
             error = null;
-            PowerBackup backup = LoadXml<PowerBackup>(PowerPath);
-            if (backup == null || String.IsNullOrEmpty(backup.PreviousGuid)) { error = "No previous power plan is saved."; return false; }
             try
             {
+                PowerBackup backup = LoadXml<PowerBackup>(PowerPath);
+                if (backup == null || String.IsNullOrEmpty(backup.PreviousGuid)) { error = "No previous power plan is saved."; return false; }
                 RunPowerCfg("/setactive " + backup.PreviousGuid);
                 if (!String.Equals(GetActivePowerPlanGuid(), backup.PreviousGuid, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Windows could not restore the saved power plan.");
@@ -387,13 +372,16 @@ namespace NexusPcCare
 
         private static T LoadXml<T>(string path) where T : class
         {
+            if (!File.Exists(path)) return null;
             try
             {
-                if (!File.Exists(path)) return null;
                 using (FileStream stream = File.OpenRead(path))
                     return (T)new XmlSerializer(typeof(T)).Deserialize(stream);
             }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException("Saved Clean settings could not be read from " + path + ": " + ex.Message, ex);
+            }
         }
 
         private static void SaveXml<T>(string path, T value)

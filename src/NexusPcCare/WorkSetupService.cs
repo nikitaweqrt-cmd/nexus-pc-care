@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -45,6 +46,7 @@ namespace NexusPcCare
 
         private readonly Timer keepAwakeTimer;
         private WorkSetupState state = new WorkSetupState();
+        private bool timerDisposed;
 
         public WorkSetupService()
         {
@@ -106,16 +108,27 @@ namespace NexusPcCare
                 }
                 else notes.Add("Notification beep setting could not be read.");
 
-                LowerPriorities(next);
+                LowerPriorities(next, notes);
                 next.IsOn = true;
                 next.TurnedOnAt = DateTime.Now;
                 state = next;
             }
             catch (Exception ex)
             {
-                TryRollback(next, powerChanged, saverChanged, beepChanged);
-                state = new WorkSetupState();
-                return "Work mode could not be turned on: " + ex.Message;
+                if (!powerChanged) next.PreviousPowerPlanGuid = null;
+                if (!saverChanged) next.HadScreenSaverSetting = false;
+                if (!beepChanged) next.HadBeep = false;
+                List<string> rollbackNotes = TryRollback(next, powerChanged, saverChanged, beepChanged);
+                if (HasPendingRestore(next))
+                {
+                    next.IsOn = true;
+                    next.TurnedOnAt = DateTime.Now;
+                    state = next;
+                }
+                else state = new WorkSetupState();
+                string message = "Work mode could not be turned on: " + ex.Message;
+                if (rollbackNotes.Count > 0) message += " Some changes still need restoration. Turn Work Setup off to retry. " + String.Join(" ", rollbackNotes.ToArray());
+                return message;
             }
 
             if (notes.Count == 0) return null;
@@ -134,54 +147,70 @@ namespace NexusPcCare
                     string error;
                     if (!WindowsActions.SwitchPowerPlan(previous.PreviousPowerPlanGuid, out error))
                         notes.Add("Power plan: " + error);
+                    else previous.PreviousPowerPlanGuid = null;
                 }
                 if (previous.HadScreenSaverSetting)
                 {
                     uint enable = previous.PreviousScreenSaverActive ? 1u : 0u;
                     if (!SystemParametersInfo(SpiSetScreenSaveActive, enable, IntPtr.Zero, SpifSendChange))
                         notes.Add("Screensaver could not be restored.");
+                    else previous.HadScreenSaverSetting = false;
                 }
                 if (previous.HadBeep)
                 {
                     uint enable = previous.PreviousBeep ? 1u : 0u;
                     if (!SystemParametersInfo(SpiSetBeep, enable, IntPtr.Zero, SpifSendChange))
                         notes.Add("Notification beep could not be restored.");
+                    else previous.HadBeep = false;
                 }
-                RestorePriorities(previous);
+                RestorePriorities(previous, notes);
             }
             catch (Exception ex)
             {
                 notes.Add(ex.Message);
             }
-            state = new WorkSetupState();
+            if (HasPendingRestore(previous))
+            {
+                previous.IsOn = true;
+                state = previous;
+            }
+            else state = new WorkSetupState();
             if (notes.Count == 0) return null;
-            return "Work mode is off, with some restore notes: " + String.Join(" ", notes.ToArray());
+            return HasPendingRestore(previous)
+                ? "Work mode is only partly restored. Turn it off again to retry: " + String.Join(" ", notes.ToArray())
+                : "Work mode is off, with some restore notes: " + String.Join(" ", notes.ToArray());
         }
 
         // Call on the UI thread. Keeps the display and system awake while work mode is on.
         public void BeginKeepAwake()
         {
+            if (timerDisposed) return;
             SetThreadExecutionState(EsContinuous | EsSystemRequired | EsDisplayRequired);
             keepAwakeTimer.Start();
         }
 
         public void EndKeepAwake()
         {
+            if (timerDisposed) return;
             keepAwakeTimer.Stop();
             SetThreadExecutionState(EsContinuous);
         }
 
-        public void Shutdown()
+        public string Shutdown()
         {
             EndKeepAwake();
-            if (state.IsOn) ApplyOff();
+            string result = state.IsOn ? ApplyOff() : null;
+            if (state.IsOn) return result;
             keepAwakeTimer.Dispose();
+            timerDisposed = true;
+            return result;
         }
 
-        private static void LowerPriorities(WorkSetupState next)
+        private static void LowerPriorities(WorkSetupState next, List<string> notes)
         {
             int self = Process.GetCurrentProcess().Id;
             Process[] processes = Process.GetProcesses();
+            int failures = 0;
             try
             {
                 for (int i = 0; i < processes.Length; i++)
@@ -194,12 +223,12 @@ namespace NexusPcCare
                         string name = process.ProcessName;
                         if (name == "Idle" || name == "System" || name == "Secure System" || name == "Registry") continue;
                         IntPtr handle = OpenProcess(ProcessQueryLimited | ProcessQuery | ProcessSetInformation, false, pid);
-                        if (handle == IntPtr.Zero) continue;
+                        if (handle == IntPtr.Zero) { failures++; continue; }
                         try
                         {
                             uint current = GetPriorityClass(handle);
                             if (current == 0 || current == IdlePriority || current == BelowNormalPriority) continue;
-                            if (!SetPriorityClass(handle, BelowNormalPriority)) continue;
+                            if (!SetPriorityClass(handle, BelowNormalPriority)) { failures++; continue; }
                             SavedPriority saved = new SavedPriority();
                             saved.ProcessId = pid;
                             saved.Priority = current;
@@ -207,50 +236,87 @@ namespace NexusPcCare
                         }
                         finally { CloseHandle(handle); }
                     }
-                    catch { }
+                    catch { failures++; }
                 }
             }
             finally
             {
                 for (int i = 0; i < processes.Length; i++) processes[i].Dispose();
             }
+            if (failures > 0) notes.Add("Some background process priorities could not be lowered.");
         }
 
-        private static void RestorePriorities(WorkSetupState previous)
+        private static void RestorePriorities(WorkSetupState previous, List<string> notes)
         {
             if (previous.Priorities == null) return;
-            for (int i = 0; i < previous.Priorities.Count; i++)
+            int failures = 0;
+            for (int i = previous.Priorities.Count - 1; i >= 0; i--)
             {
                 SavedPriority saved = previous.Priorities[i];
+                if (saved.ProcessId < 0)
+                {
+                    previous.Priorities.RemoveAt(i);
+                    continue;
+                }
                 IntPtr handle = OpenProcess(ProcessQueryLimited | ProcessQuery | ProcessSetInformation, false, saved.ProcessId);
-                if (handle == IntPtr.Zero) continue;
-                try { SetPriorityClass(handle, saved.Priority); }
+                if (handle == IntPtr.Zero)
+                {
+                    if (ProcessStillRunning(saved.ProcessId)) failures++;
+                    else previous.Priorities.RemoveAt(i);
+                    continue;
+                }
+                bool restored = false;
+                try { restored = SetPriorityClass(handle, saved.Priority); }
                 finally { CloseHandle(handle); }
+                if (restored) previous.Priorities.RemoveAt(i);
+                else failures++;
             }
+            if (failures > 0) notes.Add("Background process priorities could not be restored for " + failures + " process(es).");
         }
 
-        private static void TryRollback(WorkSetupState next, bool powerChanged, bool saverChanged, bool beepChanged)
+        private static List<string> TryRollback(WorkSetupState next, bool powerChanged, bool saverChanged, bool beepChanged)
+        {
+            List<string> notes = new List<string>();
+            if (powerChanged && !String.IsNullOrEmpty(next.PreviousPowerPlanGuid))
+            {
+                string error;
+                if (WindowsActions.SwitchPowerPlan(next.PreviousPowerPlanGuid, out error)) next.PreviousPowerPlanGuid = null;
+                else notes.Add("Power plan rollback failed: " + error);
+            }
+            if (saverChanged)
+            {
+                uint enable = next.PreviousScreenSaverActive ? 1u : 0u;
+                if (SystemParametersInfo(SpiSetScreenSaveActive, enable, IntPtr.Zero, SpifSendChange))
+                    next.HadScreenSaverSetting = false;
+                else notes.Add("Screensaver rollback failed.");
+            }
+            if (beepChanged)
+            {
+                uint enable = next.PreviousBeep ? 1u : 0u;
+                if (SystemParametersInfo(SpiSetBeep, enable, IntPtr.Zero, SpifSendChange))
+                    next.HadBeep = false;
+                else notes.Add("Notification beep rollback failed.");
+            }
+            RestorePriorities(next, notes);
+            return notes;
+        }
+
+        private static bool HasPendingRestore(WorkSetupState value)
+        {
+            return !String.IsNullOrEmpty(value.PreviousPowerPlanGuid)
+                || value.HadScreenSaverSetting
+                || value.HadBeep
+                || value.Priorities.Any(delegate(SavedPriority priority) { return priority.ProcessId > 0; });
+        }
+
+        private static bool ProcessStillRunning(int processId)
         {
             try
             {
-                if (powerChanged && !String.IsNullOrEmpty(next.PreviousPowerPlanGuid))
-                {
-                    string ignored;
-                    WindowsActions.SwitchPowerPlan(next.PreviousPowerPlanGuid, out ignored);
-                }
-                if (saverChanged)
-                {
-                    uint enable = next.PreviousScreenSaverActive ? 1u : 0u;
-                    SystemParametersInfo(SpiSetScreenSaveActive, enable, IntPtr.Zero, SpifSendChange);
-                }
-                if (beepChanged)
-                {
-                    uint enable = next.PreviousBeep ? 1u : 0u;
-                    SystemParametersInfo(SpiSetBeep, enable, IntPtr.Zero, SpifSendChange);
-                }
-                RestorePriorities(next);
+                using (Process process = Process.GetProcessById(processId)) return !process.HasExited;
             }
-            catch { }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
         }
 
         [DllImport("user32.dll", SetLastError = true)]

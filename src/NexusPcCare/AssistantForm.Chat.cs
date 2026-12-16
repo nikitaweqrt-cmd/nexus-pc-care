@@ -32,67 +32,58 @@ namespace NexusPcCare
         {
             Panel content = new Panel();
             content.BackColor = ChatPalette.Window;
-            content.Size = new Size(Scale(748), Scale(500));
+            content.Size = new Size(Scale(700), Scale(360));
 
             OrbitGraphic orbit = new OrbitGraphic();
-            orbit.Size = new Size(Scale(230), Scale(118));
+            orbit.Size = new Size(Scale(128), Scale(64));
             orbit.Location = new Point((content.Width - orbit.Width) / 2, 0);
             content.Controls.Add(orbit);
 
-            Label companionLabel = new Label();
-            companionLabel.Text = "YOUR PC COMPANION";
-            companionLabel.ForeColor = ChatPalette.Accent;
-            companionLabel.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
-            companionLabel.TextAlign = ContentAlignment.MiddleCenter;
-            companionLabel.Location = new Point(0, Scale(122));
-            companionLabel.Size = new Size(content.Width, Scale(22));
-            companionLabel.BackColor = Color.Transparent;
-            content.Controls.Add(companionLabel);
-
             Label title = new Label();
-            title.Text = "How’s your PC doing?";
+            int hour = DateTime.Now.Hour;
+            title.Text = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
             title.ForeColor = ChatPalette.Text;
-            title.Font = new Font("Segoe UI Semibold", 34F, FontStyle.Bold);
+            title.Font = UiTypography.DisplayFont;
             title.TextAlign = ContentAlignment.MiddleCenter;
-            title.Location = new Point(0, Scale(148));
-            title.Size = new Size(content.Width, Scale(58));
+            title.Location = new Point(0, Scale(66));
+            title.Size = new Size(content.Width, Scale(34));
             title.BackColor = Color.Transparent;
             content.Controls.Add(title);
 
             Label description = new Label();
-            description.Text = "Ask about your hardware, check your system health, or find\nways to make your PC run better.";
+            description.Text = "How can I help you take care of your PC today?";
             description.ForeColor = ChatPalette.Muted;
-            description.Font = new Font("Segoe UI", 11F);
+            description.Font = UiTypography.LeadFont;
             description.TextAlign = ContentAlignment.MiddleCenter;
-            description.Location = new Point(Scale(75), Scale(208));
-            description.Size = new Size(content.Width - Scale(150), Scale(54));
+            description.Location = new Point(Scale(24), Scale(106));
+            description.Size = new Size(content.Width - Scale(48), Scale(34));
             description.BackColor = Color.Transparent;
             content.Controls.Add(description);
 
             Label quickHeading = new Label();
-            quickHeading.Text = "QUICK CHECKS";
+            quickHeading.Text = "SUGGESTIONS";
             quickHeading.ForeColor = ChatPalette.Muted;
-            quickHeading.Font = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold);
-            quickHeading.Location = new Point(0, Scale(286));
+            quickHeading.Font = UiTypography.CaptionFont;
+            quickHeading.Location = new Point(Scale(2), Scale(150));
             quickHeading.Size = new Size(content.Width, Scale(20));
             quickHeading.BackColor = Color.Transparent;
             content.Controls.Add(quickHeading);
 
-            int cardWidth = Scale(368);
-            int cardHeight = Scale(74);
+            int cardWidth = Scale(344);
+            int cardHeight = Scale(52);
             int cardGap = Scale(12);
-            int rowGap = Scale(10);
-            AddQuickCheck(content, "System health", "Get a quick PC health overview", "⌁",
-                Color.FromArgb(74, 54, 112), Color.FromArgb(190, 155, 255), 0, Scale(310), cardWidth, cardHeight,
+            int rowGap = Scale(8);
+            AddQuickCheck(content, "Check my PC", "Review hardware and health", "shield",
+                ChatPalette.Bubble, ChatPalette.Muted, 0, Scale(176), cardWidth, cardHeight,
                 delegate { ShowMonitor(); });
-            AddQuickCheck(content, "Hardware specs", "See what’s inside your machine", "⌗",
-                Color.FromArgb(43, 53, 91), Color.FromArgb(151, 174, 255), cardWidth + cardGap, Scale(310), cardWidth, cardHeight,
-                delegate { ShowSystemInfo(); });
-            AddQuickCheck(content, "Storage check", "See what’s using your space", "▱",
-                Color.FromArgb(39, 67, 65), Color.FromArgb(125, 217, 204), 0, Scale(310) + cardHeight + rowGap, cardWidth, cardHeight,
-                delegate { BeginSystemDriveAnalysis(); });
-            AddQuickCheck(content, "Performance tips", "Find ways to speed up your PC", "ϟ",
-                Color.FromArgb(75, 62, 42), Color.FromArgb(248, 200, 105), cardWidth + cardGap, Scale(310) + cardHeight + rowGap, cardWidth, cardHeight,
+            AddQuickCheck(content, "Clean temporary files", "Review before anything is removed", "cleanup",
+                ChatPalette.Bubble, ChatPalette.Muted, cardWidth + cardGap, Scale(176), cardWidth, cardHeight,
+                delegate { BeginTempAnalysis(); });
+            AddQuickCheck(content, "Show system usage", "CPU, memory, storage, and activity", "performance",
+                ChatPalette.Bubble, ChatPalette.Muted, 0, Scale(176) + cardHeight + rowGap, cardWidth, cardHeight,
+                delegate { ShowMonitor(); });
+            AddQuickCheck(content, "Optimize my PC", "Startup apps and Work Setup", "optimization",
+                ChatPalette.Bubble, ChatPalette.Muted, cardWidth + cardGap, Scale(176) + cardHeight + rowGap, cardWidth, cardHeight,
                 delegate { ShowPerformanceTips(); });
             return content;
         }
@@ -115,34 +106,45 @@ namespace NexusPcCare
         private void LayoutLandingPanel()
         {
             if (landingPanel == null || landingPanel.IsDisposed || landingContent == null || landingContent.IsDisposed) return;
-            landingContent.Width = Math.Min(Scale(748), Math.Max(Scale(600), landingPanel.ClientSize.Width - Scale(32)));
+            landingContent.Width = Math.Min(Scale(700), Math.Max(Scale(280), landingPanel.ClientSize.Width - Scale(32)));
             int cardGap = Scale(12);
-            int cardWidth = (landingContent.Width - cardGap) / 2;
-            int cardHeight = Scale(74);
-            int rowGap = Scale(10);
+            bool oneColumn = landingContent.Width < Scale(540);
+            int columns = oneColumn ? 1 : 2;
+            int cardWidth = oneColumn ? landingContent.Width : (landingContent.Width - cardGap) / 2;
+            int cardHeight = Scale(52);
+            int rowGap = Scale(8);
             int cardIndex = 0;
             foreach (Control child in landingContent.Controls)
             {
                 Label label = child as Label;
                 if (label != null)
                 {
-                    if (label.Text.StartsWith("Ask about", StringComparison.Ordinal))
+                    if (label.Text.StartsWith("How can I help", StringComparison.Ordinal))
                     {
-                        label.Left = Scale(25);
-                        label.Width = landingContent.Width - Scale(50);
+                        label.Left = Scale(20);
+                        label.Width = landingContent.Width - Scale(40);
                     }
                     else label.Width = landingContent.Width;
                 }
                 QuickCheckCard card = child as QuickCheckCard;
                 if (card != null)
                 {
-                    int column = cardIndex % 2;
-                    int row = cardIndex / 2;
+                    int column = cardIndex % columns;
+                    int row = cardIndex / columns;
                     card.Width = cardWidth;
                     card.Left = column == 0 ? 0 : cardWidth + cardGap;
-                    card.Top = Scale(310) + row * (cardHeight + rowGap);
+                    card.Top = Scale(176) + row * (cardHeight + rowGap);
                     cardIndex++;
                 }
+            }
+            int rows = (cardIndex + columns - 1) / columns;
+            landingContent.Height = Scale(176) + rows * cardHeight + Math.Max(0, rows - 1) * rowGap + Scale(4);
+            foreach (Control child in landingContent.Controls)
+            {
+                if (child is OrbitGraphic) child.Left = (landingContent.Width - child.Width) / 2;
+                Label label = child as Label;
+                if (label != null && label.Text.StartsWith("How can I help", StringComparison.Ordinal))
+                    label.Top = Scale(106);
             }
             landingContent.Left = Math.Max(0, (landingPanel.ClientSize.Width - landingContent.Width) / 2);
             int centeredTop = (landingPanel.ClientSize.Height - landingContent.Height) / 2;
@@ -153,9 +155,9 @@ namespace NexusPcCare
         private void AddHealthBanner()
         {
             RoundedPanel banner = new RoundedPanel();
-            banner.FillColor = Color.FromArgb(27, 29, 30);
-            banner.BorderColor = Color.FromArgb(55, 58, 59);
-            banner.CornerRadius = 20;
+            banner.FillColor = ChatPalette.Surface;
+            banner.BorderColor = ChatPalette.Border;
+            banner.CornerRadius = 2;
             banner.Size = new Size(Scale(1380), Scale(116));
             PixelNikoIcon mascot = new PixelNikoIcon();
             mascot.Location = new Point(Scale(33), Scale(12));
@@ -163,7 +165,7 @@ namespace NexusPcCare
             banner.Controls.Add(mascot);
 
             Panel separator = new Panel();
-            separator.BackColor = Color.FromArgb(108, 111, 111);
+            separator.BackColor = ChatPalette.Border;
             separator.Location = new Point(Scale(160), Scale(27));
             separator.Size = new Size(Scale(1), Scale(62));
             banner.Controls.Add(separator);
@@ -176,7 +178,7 @@ namespace NexusPcCare
             Label title = new Label();
             title.Text = "Your PC is in good condition";
             title.ForeColor = ChatPalette.Text;
-            title.Font = new Font("Segoe UI Semibold", 14F, FontStyle.Bold);
+            title.Font = UiTypography.HeadingFont;
             title.Location = new Point(Scale(258), Scale(27));
             title.Size = new Size(Scale(650), Scale(32));
             title.BackColor = Color.Transparent;
@@ -185,8 +187,8 @@ namespace NexusPcCare
 
             Label description = new Label();
             description.Text = "No unusual CPU, memory, or disk readings detected.";
-            description.ForeColor = Color.FromArgb(210, 212, 212);
-            description.Font = new Font("Segoe UI", 11F);
+            description.ForeColor = ChatPalette.Muted;
+            description.Font = UiTypography.BodyFont;
             description.Location = new Point(Scale(258), Scale(63));
             description.Size = new Size(Scale(800), Scale(28));
             description.BackColor = Color.Transparent;
@@ -204,22 +206,22 @@ namespace NexusPcCare
         private void AddDashboardUserMessage()
         {
             RoundedPanel bubble = new RoundedPanel();
-            bubble.FillColor = Color.FromArgb(42, 44, 47);
+            bubble.FillColor = ChatPalette.Bubble;
             bubble.BorderColor = Color.Transparent;
-            bubble.CornerRadius = 18;
+            bubble.CornerRadius = 2;
             bubble.Size = new Size(Scale(354), Scale(58));
             Label text = new Label();
             text.Text = "Can you check my PC?";
             text.ForeColor = ChatPalette.Text;
-            text.Font = new Font("Segoe UI", 12F);
+            text.Font = UiTypography.BodyFont;
             text.Location = new Point(Scale(20), Scale(10));
             text.Size = new Size(Scale(222), Scale(38));
             text.BackColor = Color.Transparent;
             bubble.Controls.Add(text);
             Label time = new Label();
             time.Text = DateTime.Now.ToString("h:mm tt");
-            time.ForeColor = Color.FromArgb(220, 222, 222);
-            time.Font = new Font("Segoe UI", 9F);
+            time.ForeColor = ChatPalette.Muted;
+            time.Font = UiTypography.SmallFont;
             time.TextAlign = ContentAlignment.MiddleRight;
             time.Location = new Point(Scale(250), Scale(10));
             time.Size = new Size(Scale(88), Scale(38));
@@ -237,13 +239,13 @@ namespace NexusPcCare
             RoundedPanel avatar = new RoundedPanel();
             avatar.FillColor = ChatPalette.Surface;
             avatar.BorderColor = ChatPalette.Border;
-            avatar.CornerRadius = Scale(26);
+            avatar.CornerRadius = 2;
             avatar.Location = new Point(0, Scale(18));
             avatar.Size = new Size(Scale(52), Scale(52));
             Label brand = new Label();
-            brand.Text = "N";
+            brand.Text = "C";
             brand.ForeColor = ChatPalette.Accent;
-            brand.Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold);
+            brand.Font = UiTypography.DisplayFont;
             brand.TextAlign = ContentAlignment.MiddleCenter;
             brand.Dock = DockStyle.Fill;
             brand.BackColor = Color.Transparent;
@@ -251,9 +253,9 @@ namespace NexusPcCare
             row.Controls.Add(avatar);
 
             RoundedPanel card = new RoundedPanel();
-            card.FillColor = Color.FromArgb(27, 29, 30);
-            card.BorderColor = Color.FromArgb(55, 58, 59);
-            card.CornerRadius = 20;
+            card.FillColor = ChatPalette.Surface;
+            card.BorderColor = ChatPalette.Border;
+            card.CornerRadius = 2;
             card.Location = new Point(Scale(74), 0);
             card.Size = new Size(Scale(996), Scale(192));
             row.Controls.Add(card);
@@ -267,7 +269,7 @@ namespace NexusPcCare
             Label intro = new Label();
             intro.Text = "Sure! Here's your current PC status:";
             intro.ForeColor = ChatPalette.Text;
-            intro.Font = new Font("Segoe UI", 12F);
+            intro.Font = UiTypography.BodyFont;
             intro.Location = new Point(Scale(18), Scale(13));
             intro.Size = new Size(Scale(600), Scale(32));
             intro.BackColor = Color.Transparent;
@@ -282,7 +284,7 @@ namespace NexusPcCare
             tiles.Add(AddDashboardMetric(card, "Disk (" + driveName + ")", "▱", Scale(502), dashboardDriveValue, driveTrend));
 
             Panel divider = new Panel();
-            divider.BackColor = Color.FromArgb(91, 94, 94);
+            divider.BackColor = ChatPalette.Border;
             divider.Location = new Point(Scale(742), Scale(78));
             divider.Size = new Size(Scale(1), Scale(74));
             card.Controls.Add(divider);
@@ -294,7 +296,7 @@ namespace NexusPcCare
             Label status = new Label();
             status.Text = "All systems";
             status.ForeColor = ChatPalette.Accent;
-            status.Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold);
+            status.Font = UiTypography.EmphasisFont;
             status.Location = new Point(Scale(815), Scale(84));
             status.Size = new Size(Scale(160), Scale(25));
             status.BackColor = Color.Transparent;
@@ -303,7 +305,7 @@ namespace NexusPcCare
             Label statusDetail = new Label();
             statusDetail.Text = "are running normally.";
             statusDetail.ForeColor = ChatPalette.Text;
-            statusDetail.Font = new Font("Segoe UI", 9F);
+            statusDetail.Font = UiTypography.SecondaryFont;
             statusDetail.Location = new Point(Scale(815), Scale(109));
             statusDetail.Size = new Size(Scale(170), Scale(30));
             statusDetail.BackColor = Color.Transparent;
@@ -351,34 +353,31 @@ namespace NexusPcCare
         private RoundedPanel AddDashboardMetric(RoundedPanel card, string title, string glyph, int x, Label value, MiniTrendLine trend)
         {
             RoundedPanel tile = new RoundedPanel();
-            tile.FillColor = Color.FromArgb(27, 29, 30);
-            tile.BorderColor = Color.FromArgb(55, 58, 59);
-            tile.CornerRadius = 18;
+            tile.FillColor = ChatPalette.Bubble;
+            tile.BorderColor = ChatPalette.Border;
+            tile.CornerRadius = 2;
             tile.Location = new Point(x, Scale(65));
             tile.Size = new Size(Scale(226), Scale(112));
             card.Controls.Add(tile);
 
-            Label icon = new Label();
-            icon.Text = glyph;
+            PixelIconView icon = new PixelIconView();
+            icon.IconName = glyph;
             icon.ForeColor = ChatPalette.Accent;
-            icon.Font = new Font("Segoe UI Symbol", 13F);
-            icon.TextAlign = ContentAlignment.MiddleCenter;
-            icon.Location = new Point(Scale(14), Scale(10));
-            icon.Size = new Size(Scale(28), Scale(25));
-            icon.BackColor = Color.Transparent;
+            icon.Location = new Point(Scale(16), Scale(11));
+            icon.Size = new Size(Scale(18), Scale(18));
             tile.Controls.Add(icon);
 
             Label heading = new Label();
             heading.Text = title;
             heading.ForeColor = ChatPalette.Text;
-            heading.Font = new Font("Segoe UI", 9F);
+            heading.Font = UiTypography.SecondaryFont;
             heading.Location = new Point(Scale(50), Scale(10));
             heading.Size = new Size(Scale(155), Scale(25));
             heading.BackColor = Color.Transparent;
             tile.Controls.Add(heading);
 
             value.ForeColor = ChatPalette.Text;
-            value.Font = new Font("Segoe UI Semibold", 14F, FontStyle.Bold);
+            value.Font = UiTypography.MetricFont;
             value.Location = new Point(Scale(50), Scale(37));
             value.Size = new Size(Scale(150), Scale(32));
             value.BackColor = Color.Transparent;
@@ -396,10 +395,10 @@ namespace NexusPcCare
             Panel actions = new Panel();
             actions.BackColor = ChatPalette.Window;
             actions.Size = new Size(Scale(872), Scale(48));
-            AddDashboardAction(actions, "Clean up files", "✦", 0, Scale(192), delegate { BeginSystemDriveAnalysis(); });
-            AddDashboardAction(actions, "Optimize PC", "✧", Scale(212), Scale(187), delegate { ShowWorkSetup(); });
-            AddDashboardAction(actions, "Check temperature", "♨", Scale(419), Scale(234), delegate { ExplainTemperatureAvailability(); });
-            AddDashboardAction(actions, "View details", "▥", Scale(673), Scale(184), delegate { ShowSystemInfo(); });
+            AddDashboardAction(actions, "Clean up files", "cleanup", 0, Scale(192), delegate { BeginSystemDriveAnalysis(); });
+            AddDashboardAction(actions, "Optimize PC", "optimization", Scale(212), Scale(187), delegate { ShowWorkSetup(); });
+            AddDashboardAction(actions, "Check temperature", "temperature", Scale(419), Scale(234), delegate { ExplainTemperatureAvailability(); });
+            AddDashboardAction(actions, "View details", "report", Scale(673), Scale(184), delegate { ShowSystemInfo(); });
             actions.Resize += delegate
             {
                 int gap = Scale(20);
@@ -424,12 +423,12 @@ namespace NexusPcCare
             RoundedButton button = new RoundedButton();
             button.Text = text;
             button.IconGlyph = glyph;
-            button.Font = new Font("Segoe UI", 9.5F);
-            button.FillColor = Color.FromArgb(27, 29, 30);
-            button.BorderColor = Color.FromArgb(55, 58, 59);
+            button.Font = UiTypography.ButtonFont;
+            button.FillColor = ChatPalette.Surface;
+            button.BorderColor = ChatPalette.Border;
             button.Location = new Point(x, Scale(1));
             button.Size = new Size(width, Scale(47));
-            button.CornerRadius = 24;
+            button.CornerRadius = 2;
             button.Click += click;
             parent.Controls.Add(button);
         }
@@ -469,8 +468,57 @@ namespace NexusPcCare
         private void AddUserText(string text)
         {
             if (suppressEcho) return;
+            SetCurrentConversationTitle(text);
             DismissLandingPanel();
             AddTextBubble(text, true);
+        }
+
+        private void AddUserAttachments(IList<string> paths)
+        {
+            if (paths == null || paths.Count == 0) return;
+            int width = Math.Min(Scale(500), Math.Max(Scale(300), viewport.ClientSize.Width - Scale(100)));
+            int shown = Math.Min(paths.Count, 3);
+            int height = Scale(51 + shown * 19);
+            RoundedPanel bubble = new RoundedPanel();
+            bubble.FillColor = ChatPalette.Bubble;
+            bubble.BorderColor = ChatPalette.Border;
+            bubble.CornerRadius = 2;
+            bubble.Size = new Size(width, height);
+            PixelIconView icon = new PixelIconView();
+            icon.IconName = "attachment";
+            icon.ForeColor = ChatPalette.Muted;
+            icon.Location = new Point(Scale(14), Scale(14));
+            icon.Size = new Size(Scale(16), Scale(16));
+            bubble.Controls.Add(icon);
+            Label title = new Label();
+            title.Text = "Attached locally · " + paths.Count + (paths.Count == 1 ? " file" : " files");
+            title.ForeColor = ChatPalette.Text;
+            title.Font = UiTypography.SecondaryFont;
+            title.Location = new Point(Scale(38), Scale(11));
+            title.Size = new Size(width - Scale(52), Scale(20));
+            title.BackColor = Color.Transparent;
+            bubble.Controls.Add(title);
+            for (int i = 0; i < shown; i++)
+            {
+                Label file = new Label();
+                file.Text = Path.GetFileName(paths[i]);
+                file.ForeColor = ChatPalette.Muted;
+                file.Font = UiTypography.SmallFont;
+                file.Location = new Point(Scale(38), Scale(32 + i * 19));
+                file.Size = new Size(width - Scale(52), Scale(18));
+                file.AutoEllipsis = true;
+                file.BackColor = Color.Transparent;
+                bubble.Controls.Add(file);
+            }
+            Label note = new Label();
+            note.Text = "File contents are not read by Clean's PC tools.";
+            note.ForeColor = ChatPalette.Quiet;
+            note.Font = UiTypography.CaptionFont;
+            note.Location = new Point(Scale(14), Scale(32 + shown * 19));
+            note.Size = new Size(width - Scale(28), Scale(18));
+            note.BackColor = Color.Transparent;
+            bubble.Controls.Add(note);
+            AddMessageControl(bubble, true, false, false, Scale(35), Scale(13), Scale(610));
         }
 
         private void AddAssistantText(string text)
@@ -493,17 +541,17 @@ namespace NexusPcCare
         private void AddTextBubble(string text, bool user)
         {
             int maxWidth = Math.Min(user ? Scale(610) : Scale(730), Math.Max(Scale(360), viewport.ClientSize.Width - Scale(90)));
-            Font font = new Font("Segoe UI", 9F);
+            Font font = UiTypography.BodyFont;
             Size measured = TextRenderer.MeasureText(text, font, new Size(maxWidth - Scale(38), 1000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
             RoundedPanel bubble = new RoundedPanel();
-            bubble.FillColor = user ? Color.FromArgb(48, 48, 48) : ChatPalette.Window;
+            bubble.FillColor = user ? ChatPalette.Bubble : ChatPalette.Window;
             bubble.BorderColor = Color.Transparent;
-            bubble.CornerRadius = 18;
+            bubble.CornerRadius = 2;
             bubble.Padding = new Padding(Scale(16), Scale(13), Scale(16), Scale(13));
             bubble.Size = new Size(maxWidth, Math.Max(Scale(48), measured.Height + Scale(28)));
             Label label = new Label();
             label.Text = text;
-            label.ForeColor = user ? ChatPalette.Text : Color.FromArgb(228, 228, 228);
+            label.ForeColor = ChatPalette.Text;
             label.Font = font;
             label.Location = new Point(Scale(16), Scale(13));
             label.Size = new Size(maxWidth - Scale(32), measured.Height + 3);
@@ -514,34 +562,61 @@ namespace NexusPcCare
 
         private RoundedPanel AddAssistantCard(string title, string description, int height, Action<RoundedPanel> configure)
         {
-            int width = Math.Min(Scale(860), Math.Max(Scale(440), viewport.ClientSize.Width - Scale(90)));
+            int width = Math.Max(Scale(280), Math.Min(Scale(860), viewport.ClientSize.Width - Scale(90)));
             RoundedPanel card = new RoundedPanel();
             card.FillColor = ChatPalette.Surface;
-            card.BorderColor = Color.FromArgb(56, 56, 56);
-            card.CornerRadius = 18;
+            card.BorderColor = ChatPalette.Border;
+            card.CornerRadius = 2;
             card.Size = new Size(width, height);
+            PixelIconView icon = new PixelIconView();
+            icon.IconName = IconForCardTitle(title);
+            icon.ForeColor = ChatPalette.Accent;
+            icon.Location = new Point(Scale(18), Scale(16));
+            icon.Size = new Size(Scale(16), Scale(16));
+            card.Controls.Add(icon);
             Label head = new Label();
             head.Text = title;
-            head.Font = new Font("Segoe UI Semibold", 9.2F, FontStyle.Bold);
+            head.Font = UiTypography.HeadingFont;
             head.ForeColor = ChatPalette.Text;
-            head.Location = new Point(Scale(18), Scale(14));
-            head.Size = new Size(width - Scale(36), Scale(22));
+            head.Location = new Point(Scale(42), Scale(14));
+            head.Size = new Size(width - Scale(60), Scale(22));
+            head.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             head.BackColor = Color.Transparent;
             card.Controls.Add(head);
             if (!String.IsNullOrWhiteSpace(description))
             {
                 Label body = new Label();
                 body.Text = description;
-                body.Font = new Font("Segoe UI", 8.2F);
+                body.Font = UiTypography.SmallFont;
                 body.ForeColor = ChatPalette.Muted;
                 body.Location = new Point(Scale(18), Scale(40));
                 body.Size = new Size(width - Scale(36), Scale(38));
+                body.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 body.BackColor = Color.Transparent;
                 card.Controls.Add(body);
             }
             if (configure != null) configure(card);
             AddMessageControl(card, false, true, true);
             return card;
+        }
+
+        private static string IconForCardTitle(string title)
+        {
+            string value = (title ?? "").ToLowerInvariant();
+            if (value.StartsWith("checking your disk")) return "foldersearch";
+            if (value.StartsWith("disk review")) return "storage";
+            if (value.StartsWith("review old temporary")) return "cleanup";
+            if (value.StartsWith("largest files")) return "largefiles";
+            if (value.StartsWith("looking for duplicates")) return "duplicates";
+            if (value.StartsWith("system info")) return "report";
+            if (value.StartsWith("work setup")) return "work";
+            if (value.StartsWith("current pc usage")) return "stats";
+            if (value.StartsWith("improve pc performance")) return "optimization";
+            if (value.StartsWith("windows appearance")) return "windows";
+            if (value.StartsWith("graphics driver")) return "drivers";
+            if (value.StartsWith("meet niko")) return "niko";
+            if (value.StartsWith("startup apps")) return "startup";
+            return "info";
         }
 
         private void AddMessageControl(Control control, bool user)
@@ -579,38 +654,67 @@ namespace NexusPcCare
             });
         }
 
-        private void AddCardButton(RoundedPanel parent, string text, int x, int y, int width, EventHandler click, bool primary, bool enabled = true)
+        private RoundedButton AddCardButton(RoundedPanel parent, string text, int x, int y, int width, EventHandler click, bool primary, bool enabled = true)
         {
             RoundedButton button = new RoundedButton();
             button.Text = text;
+            switch (text)
+            {
+                case "Refresh": button.IconGlyph = "refresh"; break;
+                case "Task Manager": button.IconGlyph = "taskmanager"; break;
+                case "Cancel": button.IconGlyph = "stop"; break;
+                case "Scan again": button.IconGlyph = "refresh"; break;
+                case "Scan another folder": button.IconGlyph = "foldersearch"; break;
+                case "Review old temp files": button.IconGlyph = "cleanup"; break;
+                case "Show largest files": button.IconGlyph = "largefiles"; break;
+                case "Empty Recycle Bin…": button.IconGlyph = "recycle"; break;
+                case "Select all": button.IconGlyph = "success"; break;
+                case "Remove selected": button.IconGlyph = "delete"; break;
+                case "Clean Dark": button.IconGlyph = "windows"; break;
+                case "Clean Light": button.IconGlyph = "windows"; break;
+                case "Restore appearance": button.IconGlyph = "history"; break;
+                case "Apply plan": button.IconGlyph = "power"; break;
+                case "Restore plan": button.IconGlyph = "history"; break;
+                case "Check PC usage": button.IconGlyph = "stats"; break;
+                case "Review startup apps": button.IconGlyph = "startup"; break;
+                case "Work setup": button.IconGlyph = "work"; break;
+            }
             button.Size = new Size(width, Scale(29));
             button.Location = new Point(x, y);
             button.Primary = primary;
-            button.CornerRadius = 14;
+            button.CornerRadius = 1;
             button.Enabled = enabled;
             button.Click += click;
             parent.Controls.Add(button);
+            return button;
         }
 
-        private void AddStat(RoundedPanel parent, string title, string value, int x, int y)
+        private Label[] AddStat(RoundedPanel parent, string title, string value, string iconName, int x, int y, int width)
         {
+            PixelIconView icon = new PixelIconView();
+            icon.IconName = iconName;
+            icon.ForeColor = ChatPalette.Accent;
+            icon.Location = new Point(x, y + Scale(1));
+            icon.Size = new Size(Scale(16), Scale(16));
+            parent.Controls.Add(icon);
             Label heading = new Label();
             heading.Text = title;
             heading.ForeColor = ChatPalette.Muted;
-            heading.Font = new Font("Segoe UI Semibold", 7.8F, FontStyle.Bold);
-            heading.Location = new Point(x, y);
-            heading.Size = new Size(Scale(310), Scale(18));
+            heading.Font = UiTypography.CaptionFont;
+            heading.Location = new Point(x + Scale(20), y);
+            heading.Size = new Size(Math.Max(Scale(70), width - Scale(20)), Scale(18));
             heading.BackColor = Color.Transparent;
             parent.Controls.Add(heading);
             Label reading = new Label();
             reading.Text = value;
             reading.ForeColor = ChatPalette.Text;
-            reading.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+            reading.Font = UiTypography.EmphasisFont;
             reading.Location = new Point(x, y + Scale(20));
-            reading.Size = new Size(Scale(320), Scale(24));
+            reading.Size = new Size(width, Scale(24));
             reading.BackColor = Color.Transparent;
             reading.AutoEllipsis = true;
             parent.Controls.Add(reading);
+            return new Label[] { heading, reading };
         }
 
         private CheckedListBox MakeChecklist(int x, int y, int width, int height)
@@ -645,7 +749,7 @@ namespace NexusPcCare
             combo.IntegralHeight = false;
             combo.BackColor = ChatPalette.Bubble;
             combo.ForeColor = ChatPalette.Text;
-            combo.Font = new Font("Segoe UI", 8.7F);
+            combo.Font = UiTypography.SmallFont;
             combo.DrawItem += delegate(object sender, DrawItemEventArgs e)
             {
                 if (e.Index < 0) return;

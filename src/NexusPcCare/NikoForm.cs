@@ -1,7 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace NexusPcCare
@@ -25,13 +25,16 @@ namespace NexusPcCare
         public event EventHandler<NikoNavigateEventArgs> NavigateRequested;
 
         // ---- colors ----
-        private static readonly Color BodyColor   = Color.FromArgb(0x1a, 0x2d, 0x47);
-        private static readonly Color FaceColor   = Color.FromArgb(0x0b, 0x15, 0x24);
-        private static readonly Color AccentColor = Color.FromArgb(0x00, 0xe5, 0xff);
+        private static readonly Color BodyColor   = ChatPalette.Surface;
+        private static readonly Color FaceColor   = ChatPalette.Window;
+        private static readonly Color AccentColor = ChatPalette.Accent;
 
         // ---- sizing ----
+        private const int BodyWidth     = 96;
+        private const int BubbleWidth   = 220;
         private const int FullHeight    = 120;
         private const int CompactHeight = 40;
+        private const int BubbleHeight  = 70;
 
         // ---- state ----
         private NikoState  state        = NikoState.Calm;
@@ -39,6 +42,7 @@ namespace NexusPcCare
         private bool       dragging;
         private Point      dragOffset;
         private readonly Timer animTimer  = new Timer();
+        private readonly Timer resultTimer = new Timer();
         private int        animTick;
 
         // ---- bubble ----
@@ -84,12 +88,24 @@ namespace NexusPcCare
 
             monitor = new NikoMonitor();
             monitor.AlertRaised += OnAlertRaised;
+            monitor.MonitoringError += OnMonitoringError;
 
             animTimer.Interval = 80;
             animTimer.Tick += delegate { animTick++; Invalidate(); };
+            resultTimer.Interval = 7000;
+            resultTimer.Tick += delegate
+            {
+                resultTimer.Stop();
+                if (!showBubble)
+                {
+                    dropResult = null;
+                    ResizeForBubble(false);
+                    Invalidate();
+                }
+            };
 
             Shown       += delegate { monitor.Start(); animTimer.Start(); };
-            FormClosed  += delegate { monitor.Stop(); monitor.Dispose(); animTimer.Stop(); animTimer.Dispose(); };
+            FormClosed  += delegate { monitor.Stop(); monitor.Dispose(); animTimer.Stop(); animTimer.Dispose(); resultTimer.Stop(); resultTimer.Dispose(); };
 
             DragEnter   += OnDragEnter;
             DragDrop    += OnDragDrop;
@@ -111,21 +127,46 @@ namespace NexusPcCare
             bubbleText = text;
             bubbleKind = kind;
             showBubble = true;
+            dropResult = null;
+            resultTimer.Stop();
             state      = NikoState.Worried;
-
-            // expand if compact so the bubble is visible
-            if (compact) ToggleCompact();
+            compact = false;
+            ResizeForBubble(true);
             Invalidate();
         }
 
         // ---- monitor event (arrives on timer thread -- marshal to UI) ----
         private void OnAlertRaised(object sender, NikoAlertEventArgs e)
         {
-            if (IsDisposed) return;
-            if (InvokeRequired)
-                Invoke(new Action(delegate { ShowAlert(e.Message, e.Kind); }));
-            else
-                ShowAlert(e.Message, e.Kind);
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (!IsDisposed) ShowAlert(e.Message, e.Kind);
+                }));
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        private void OnMonitoringError(object sender, NikoMonitorErrorEventArgs e)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (IsDisposed) return;
+                    showBubble = false;
+                    state = NikoState.Calm;
+                    dropResult = "Niko monitor unavailable: " + e.Message;
+                    ResizeForBubble(true);
+                    resultTimer.Stop();
+                    resultTimer.Start();
+                    Invalidate();
+                }));
+            }
+            catch (InvalidOperationException) { }
         }
 
         // ---- painting ----
@@ -133,7 +174,7 @@ namespace NexusPcCare
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.SmoothingMode     = SmoothingMode.AntiAlias;
+            g.SmoothingMode     = SmoothingMode.None;
             g.CompositingMode   = CompositingMode.SourceOver;
 
             // bubble above Niko
@@ -144,7 +185,7 @@ namespace NexusPcCare
             if (!String.IsNullOrEmpty(dropResult))
                 DrawDropResult(g);
 
-            int bodyTop = showBubble ? 70 : 0;
+            int bodyTop = showBubble || !String.IsNullOrEmpty(dropResult) ? BubbleHeight : 0;
             if (compact) bodyTop = 0;
 
             DrawBody(g, bodyTop);
@@ -152,32 +193,35 @@ namespace NexusPcCare
 
         private void DrawBody(Graphics g, int topY)
         {
-            int w = 96, h = compact ? CompactHeight : FullHeight;
-            Rectangle bodyRect = new Rectangle(8, topY + 4, w - 16, h - 8);
+            int h = compact ? CompactHeight : FullHeight;
+            int bodyLeft = (Width - BodyWidth) / 2;
+            Rectangle bodyRect = new Rectangle(bodyLeft + 8, topY + 4, BodyWidth - 16, h - 8);
 
-            // ---- rounded body ----
-            using (GraphicsPath body = RoundedRect(bodyRect, 14))
+            using (SolidBrush outline = new SolidBrush(ChatPalette.Outline))
             using (SolidBrush fill = new SolidBrush(BodyColor))
-                g.FillPath(fill, body);
-
-            // ---- arms (small circles on sides) ----
+            {
+                g.FillRectangle(outline, bodyRect);
+                g.FillRectangle(fill, Rectangle.Inflate(bodyRect, -1, -1));
+            }
             int armY   = topY + 55;
-            int armR   = 9;
+            using (SolidBrush outline = new SolidBrush(ChatPalette.Outline))
             using (SolidBrush arm = new SolidBrush(BodyColor))
             {
-                g.FillEllipse(arm, bodyRect.Left - armR + 2,  armY, armR * 2, armR * 2);
-                g.FillEllipse(arm, bodyRect.Right - armR - 2, armY, armR * 2, armR * 2);
+                g.FillRectangle(outline, bodyRect.Left - 5, armY, 8, 14);
+                g.FillRectangle(outline, bodyRect.Right - 3, armY, 8, 14);
+                g.FillRectangle(arm, bodyRect.Left - 4, armY + 1, 6, 12);
+                g.FillRectangle(arm, bodyRect.Right - 2, armY + 1, 6, 12);
             }
 
             if (!compact)
             {
-                // ---- face panel ----
                 Rectangle faceRect = new Rectangle(bodyRect.Left + 8, bodyRect.Top + 10, bodyRect.Width - 16, 48);
-                using (GraphicsPath fp = RoundedRect(faceRect, 8))
+                using (SolidBrush outline = new SolidBrush(ChatPalette.Outline))
                 using (SolidBrush fill = new SolidBrush(FaceColor))
-                    g.FillPath(fill, fp);
-
-                // ---- face expression ----
+                {
+                    g.FillRectangle(outline, faceRect);
+                    g.FillRectangle(fill, Rectangle.Inflate(faceRect, -1, -1));
+                }
                 DrawFace(g, faceRect);
             }
         }
@@ -193,101 +237,72 @@ namespace NexusPcCare
             }
         }
 
-        // Calm: two oval eyes, slight arc mouth
         private void DrawCalm(Graphics g, Rectangle face)
         {
-            using (SolidBrush eye = new SolidBrush(AccentColor))
+            using (SolidBrush accent = new SolidBrush(AccentColor))
             {
-                g.FillEllipse(eye, face.Left + 8,  face.Top + 10, 12, 16);
-                g.FillEllipse(eye, face.Right - 20, face.Top + 10, 12, 16);
-            }
-            using (Pen mouth = new Pen(AccentColor, 1.8F))
-            {
-                mouth.StartCap = LineCap.Round;
-                mouth.EndCap   = LineCap.Round;
-                g.DrawArc(mouth,
-                    face.Left + 14, face.Top + 32, face.Width - 28, 10,
-                    0, 180);
+                g.FillRectangle(accent, face.Left + 9, face.Top + 10, 6, 12);
+                g.FillRectangle(accent, face.Right - 15, face.Top + 10, 6, 12);
+                g.FillRectangle(accent, face.Left + 17, face.Top + 34, 3, 2);
+                g.FillRectangle(accent, face.Left + 20, face.Top + 36, 8, 2);
+                g.FillRectangle(accent, face.Left + 28, face.Top + 34, 3, 2);
             }
         }
 
-        // Worried: angled eyebrows (inner edge up), small frown
         private void DrawWorried(Graphics g, Rectangle face)
         {
-            using (Pen brow = new Pen(AccentColor, 2F))
+            using (SolidBrush accent = new SolidBrush(AccentColor))
             {
-                brow.StartCap = LineCap.Round;
-                brow.EndCap   = LineCap.Round;
-                // left brow: left-down -> right-up
-                g.DrawLine(brow, face.Left + 8,  face.Top + 8, face.Left + 20,  face.Top + 4);
-                // right brow: left-up -> right-down
-                g.DrawLine(brow, face.Right - 20, face.Top + 4, face.Right - 8, face.Top + 8);
-            }
-            using (SolidBrush eye = new SolidBrush(AccentColor))
-            {
-                g.FillEllipse(eye, face.Left + 8,  face.Top + 14, 12, 14);
-                g.FillEllipse(eye, face.Right - 20, face.Top + 14, 12, 14);
-            }
-            using (Pen mouth = new Pen(AccentColor, 1.8F))
-            {
-                mouth.StartCap = LineCap.Round;
-                mouth.EndCap   = LineCap.Round;
-                // frown = arc drawn upside-down
-                g.DrawArc(mouth,
-                    face.Left + 16, face.Top + 34, face.Width - 32, 8,
-                    180, 180);
+                g.FillRectangle(accent, face.Left + 8, face.Top + 7, 7, 2);
+                g.FillRectangle(accent, face.Left + 15, face.Top + 9, 4, 2);
+                g.FillRectangle(accent, face.Right - 19, face.Top + 9, 4, 2);
+                g.FillRectangle(accent, face.Right - 15, face.Top + 7, 7, 2);
+                g.FillRectangle(accent, face.Left + 9, face.Top + 14, 6, 11);
+                g.FillRectangle(accent, face.Right - 15, face.Top + 14, 6, 11);
+                g.FillRectangle(accent, face.Left + 18, face.Top + 34, 3, 2);
+                g.FillRectangle(accent, face.Left + 21, face.Top + 32, 7, 2);
+                g.FillRectangle(accent, face.Left + 28, face.Top + 34, 3, 2);
             }
         }
 
-        // Scanning: animated progress ring replacing eyes
         private void DrawScanning(Graphics g, Rectangle face)
         {
-            float angle = (animTick * 8) % 360;
-            Rectangle ring = new Rectangle(face.Left + 10, face.Top + 8, face.Width - 20, face.Height - 16);
-            using (Pen track = new Pen(Color.FromArgb(60, AccentColor), 3F))
-            using (Pen arc   = new Pen(AccentColor, 3F))
+            using (SolidBrush metal = new SolidBrush(ChatPalette.Metal))
+            using (SolidBrush accent = new SolidBrush(AccentColor))
             {
-                arc.StartCap = LineCap.Round;
-                arc.EndCap   = LineCap.Round;
-                g.DrawArc(track, ring, 0, 360);
-                g.DrawArc(arc,   ring, angle, 120);
+                for (int i = 0; i < 4; i++)
+                {
+                    int x = face.Left + 10 + i * 12;
+                    g.FillRectangle(metal, x, face.Top + 19, 8, 8);
+                    if (i == (animTick / 3) % 4) g.FillRectangle(accent, x, face.Top + 19, 8, 8);
+                }
             }
         }
 
-        // Sleeping: closed flat-line eyes, two Z letters floating up
         private void DrawSleeping(Graphics g, Rectangle face)
         {
-            using (Pen eye = new Pen(AccentColor, 2F))
+            using (SolidBrush accent = new SolidBrush(AccentColor))
             {
-                eye.StartCap = LineCap.Round;
-                eye.EndCap   = LineCap.Round;
-                g.DrawLine(eye, face.Left + 8,  face.Top + 18, face.Left + 20,  face.Top + 18);
-                g.DrawLine(eye, face.Right - 20, face.Top + 18, face.Right - 8, face.Top + 18);
-            }
-            // Z letters float upward on the animation tick
-            float z1Y = face.Top - 10 - (animTick % 30) * 0.8F;
-            float z2Y = face.Top - 20 - ((animTick + 15) % 30) * 0.8F;
-            using (SolidBrush zBrush = new SolidBrush(Color.FromArgb(180, AccentColor)))
-            using (Font zFont = new Font("Segoe UI", 9F, FontStyle.Bold))
-            {
-                g.DrawString("Z", zFont, zBrush, face.Right - 14, z1Y);
-                g.DrawString("Z", zFont, zBrush, face.Right - 8,  z2Y);
+                g.FillRectangle(accent, face.Left + 8, face.Top + 18, 12, 2);
+                g.FillRectangle(accent, face.Right - 20, face.Top + 18, 12, 2);
+                int y = face.Top - 8 - (animTick % 12);
+                g.FillRectangle(accent, face.Right - 14, y, 5, 2);
+                g.FillRectangle(accent, face.Right - 11, y + 2, 2, 2);
+                g.FillRectangle(accent, face.Right - 14, y + 4, 5, 2);
             }
         }
 
         // ---- bubble (shown above body) ----
         private void DrawBubble(Graphics g)
         {
-            Rectangle bubble = new Rectangle(0, 0, 220, 64);
-            // expand form width temporarily if needed
-            using (GraphicsPath path = RoundedRect(bubble, 10))
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(230, BodyColor)))
-            using (Pen border = new Pen(AccentColor, 1.4F))
+            Rectangle bubble = new Rectangle(0, 0, BubbleWidth, BubbleHeight - 6);
+            using (SolidBrush fill = new SolidBrush(BodyColor))
+            using (Pen border = new Pen(AccentColor, 1F))
             using (Font font  = new Font("Segoe UI", 7.5F))
-            using (SolidBrush ink = new SolidBrush(Color.FromArgb(238, 244, 252)))
+            using (SolidBrush ink = new SolidBrush(ChatPalette.Text))
             {
-                g.FillPath(fill, path);
-                g.DrawPath(border, path);
+                g.FillRectangle(fill, bubble);
+                g.DrawRectangle(border, bubble.Left, bubble.Top, bubble.Width - 1, bubble.Height - 1);
                 g.DrawString(bubbleText, font, ink, new RectangleF(6, 4, 208, 36));
 
                 // ---- three buttons ----
@@ -302,11 +317,13 @@ namespace NexusPcCare
         private void DrawBubbleButton(Graphics g, string label, int x, int y, NikoBubbleAction action)
         {
             Rectangle btn = new Rectangle(x, y, label == "Show me" ? 72 : (label == "Later" ? 34 : 98), 16);
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(80, AccentColor)))
-            using (SolidBrush ink  = new SolidBrush(Color.FromArgb(238, 244, 252)))
+            using (SolidBrush fill = new SolidBrush(ChatPalette.Bubble))
+            using (Pen border = new Pen(AccentColor, 1F))
+            using (SolidBrush ink  = new SolidBrush(ChatPalette.Text))
             using (Font font       = new Font("Segoe UI", 6.5F))
             {
                 g.FillRectangle(fill, btn);
+                g.DrawRectangle(border, btn.Left, btn.Top, btn.Width - 1, btn.Height - 1);
                 g.DrawString(label, font, ink, btn);
             }
         }
@@ -314,11 +331,16 @@ namespace NexusPcCare
         // ---- drop result ----
         private void DrawDropResult(Graphics g)
         {
-            Rectangle area = new Rectangle(0, 68, Width, 28);
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(200, FaceColor)))
-            using (SolidBrush ink  = new SolidBrush(Color.FromArgb(238, 244, 252)))
+            Rectangle area = new Rectangle(0, 0, Width, BubbleHeight - 6);
+            using (SolidBrush fill = new SolidBrush(BodyColor))
+            using (Pen border = new Pen(AccentColor, 1F))
+            using (SolidBrush ink  = new SolidBrush(ChatPalette.Text))
             using (Font font = new Font("Segoe UI", 7F))
-                g.DrawString(dropResult, font, ink, new RectangleF(4, 70, Width - 8, 26));
+            {
+            g.FillRectangle(fill, area);
+            g.DrawRectangle(border, area.Left, area.Top, area.Width - 1, area.Height - 1);
+            g.DrawString(dropResult, font, ink, new RectangleF(6, 6, Width - 12, area.Height - 12));
+            }
         }
 
         // ---- mouse: drag, double-click (compact), bubble clicks ----
@@ -353,6 +375,7 @@ namespace NexusPcCare
                 case NikoBubbleAction.ShowMe:
                     showBubble = false;
                     state      = NikoState.Calm;
+                    ResizeForBubble(false);
                     Invalidate();
                     EventHandler<NikoNavigateEventArgs> nav = NavigateRequested;
                     if (nav != null) nav(this, new NikoNavigateEventArgs(bubbleKind));
@@ -366,6 +389,7 @@ namespace NexusPcCare
                         bubbleSnoozedUntil_Disk   = DateTime.UtcNow.AddMinutes(30);
                     else
                         bubbleSnoozedUntil_Memory = DateTime.UtcNow.AddMinutes(30);
+                    ResizeForBubble(false);
                     Invalidate();
                     break;
 
@@ -376,6 +400,7 @@ namespace NexusPcCare
                         bubbleMuted_Disk   = true;
                     else
                         bubbleMuted_Memory = true;
+                    ResizeForBubble(false);
                     Invalidate();
                     break;
             }
@@ -404,9 +429,11 @@ namespace NexusPcCare
 
         private void ToggleCompact()
         {
+            if (showBubble || !String.IsNullOrEmpty(dropResult)) return;
             compact = !compact;
             Screen screen = Screen.FromControl(this);
             int newH = compact ? CompactHeight : FullHeight;
+            Width = BodyWidth;
             // pin to nearest screen edge
             if (Left + Width / 2 < screen.WorkingArea.Left + screen.WorkingArea.Width / 2)
                 Location = new Point(screen.WorkingArea.Left, Top);
@@ -414,6 +441,23 @@ namespace NexusPcCare
                 Location = new Point(screen.WorkingArea.Right - Width, Top);
             Height = newH;
             Invalidate();
+        }
+
+        private void ResizeForBubble(bool expanded)
+        {
+            int oldRight = Right;
+            int oldBottom = Bottom;
+            int newWidth = expanded ? BubbleWidth : BodyWidth;
+            int newHeight = expanded ? FullHeight + BubbleHeight : (compact ? CompactHeight : FullHeight);
+            Screen screen = Screen.FromControl(this);
+            Rectangle area = screen.WorkingArea;
+            Width = newWidth;
+            Height = newHeight;
+            int left = oldRight - newWidth;
+            int top = oldBottom - newHeight;
+            left = Math.Max(area.Left, Math.Min(area.Right - Width, left));
+            top = Math.Max(area.Top, Math.Min(area.Bottom - Height, top));
+            Location = new Point(left, top);
         }
 
         // ---- drag and drop ----
@@ -440,22 +484,24 @@ namespace NexusPcCare
                 try
                 {
                     long total = 0;
+                    int skipped = 0;
                     string breakdown = "";
                     foreach (string path in paths)
                     {
                         if (System.IO.Directory.Exists(path))
                         {
-                            long dirSize = DirectorySize(path);
+                            long dirSize = DirectorySize(path, ref skipped);
                             total += dirSize;
                             // top-5 immediate sub-dirs
                             string[] subs = System.IO.Directory.GetDirectories(path);
                             System.Array.Sort(subs, delegate(string a, string b)
                             {
-                                return DirectorySize(b).CompareTo(DirectorySize(a));
+                                int ignored = 0;
+                                return DirectorySize(b, ref ignored).CompareTo(DirectorySize(a, ref ignored));
                             });
                             int show = Math.Min(5, subs.Length);
                             for (int i = 0; i < show; i++)
-                                breakdown += System.IO.Path.GetFileName(subs[i]) + ": " + FormatBytes(DirectorySize(subs[i])) + "  ";
+                                breakdown += System.IO.Path.GetFileName(subs[i]) + ": " + FormatBytes(DirectorySize(subs[i], ref skipped)) + "  ";
                         }
                         else if (System.IO.File.Exists(path))
                             total += new System.IO.FileInfo(path).Length;
@@ -463,39 +509,67 @@ namespace NexusPcCare
                     string result = "Total: " + FormatBytes(total);
                     if (!String.IsNullOrEmpty(breakdown))
                         result += "\n" + breakdown.TrimEnd();
-                    string captured = result;
-                    if (!IsDisposed)
-                        Invoke(new Action(delegate
-                        {
-                            dropResult = captured;
-                            state      = NikoState.Calm;
-                            Invalidate();
-                        }));
+                    if (skipped > 0) result += "\n" + skipped + " item(s) could not be read.";
+                    ShowDropResult(result, NikoState.Calm);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    if (!IsDisposed)
-                        Invoke(new Action(delegate
-                        {
-                            dropResult = "Could not read size";
-                            state      = NikoState.Calm;
-                            Invalidate();
-                        }));
+                    ShowDropResult("Could not read size: " + ex.Message, NikoState.Calm);
                 }
             });
         }
 
         // ---- helpers ----
 
-        private static long DirectorySize(string path)
+        private void ShowDropResult(string text, NikoState nextState)
         {
-            long total = 0;
+            if (IsDisposed || !IsHandleCreated) return;
             try
             {
-                foreach (string f in System.IO.Directory.GetFiles(path, "*", System.IO.SearchOption.AllDirectories))
-                    try { total += new System.IO.FileInfo(f).Length; } catch { }
+                BeginInvoke(new Action(delegate
+                {
+                    if (IsDisposed) return;
+                    showBubble = false;
+                    dropResult = text;
+                    state = nextState;
+                    ResizeForBubble(true);
+                    resultTimer.Stop();
+                    resultTimer.Start();
+                    Invalidate();
+                }));
             }
-            catch { }
+            catch (InvalidOperationException) { }
+        }
+
+        private static long DirectorySize(string path, ref int skipped)
+        {
+            long total = 0;
+            Stack<string> pending = new Stack<string>();
+            pending.Push(path);
+            while (pending.Count > 0)
+            {
+                string folder = pending.Pop();
+                string[] files;
+                try { files = System.IO.Directory.GetFiles(folder); }
+                catch { skipped++; files = new string[0]; }
+                foreach (string file in files)
+                {
+                    try { total += new System.IO.FileInfo(file).Length; }
+                    catch { skipped++; }
+                }
+                string[] directories;
+                try { directories = System.IO.Directory.GetDirectories(folder); }
+                catch { skipped++; directories = new string[0]; }
+                foreach (string directory in directories)
+                {
+                    try
+                    {
+                        if ((System.IO.File.GetAttributes(directory) & System.IO.FileAttributes.ReparsePoint) == 0)
+                            pending.Push(directory);
+                    }
+                    catch { skipped++; }
+                }
+            }
             return total;
         }
 
@@ -506,20 +580,5 @@ namespace NexusPcCare
             return (bytes / 1024.0).ToString("F1") + " KB";
         }
 
-        private static GraphicsPath RoundedRect(Rectangle r, int radius)
-        {
-            int d = radius * 2;
-            GraphicsPath path = new GraphicsPath();
-            path.AddArc(r.Left,          r.Top,           d, d, 180, 90);
-            path.AddArc(r.Right - d,     r.Top,           d, d, 270, 90);
-            path.AddArc(r.Right - d,     r.Bottom - d,    d, d,   0, 90);
-            path.AddArc(r.Left,          r.Bottom - d,    d, d,  90, 90);
-            path.CloseFigure();
-            return path;
-        }
-
-        [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hWnd, int crKey, byte bAlpha, int dwFlags);
     }
 }
