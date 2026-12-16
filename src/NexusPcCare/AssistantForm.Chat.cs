@@ -21,7 +21,7 @@ namespace NexusPcCare
             Label title = new Label();
             title.Text = "Hi, I'm Nexus";
             title.ForeColor = ChatPalette.Text;
-            title.Font = new Font("Segoe UI Semibold", 22F, FontStyle.Bold);
+            title.Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold);
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Location = new Point(Scale(8), Scale(8));
             title.Size = new Size(width - Scale(16), Scale(42));
@@ -30,7 +30,7 @@ namespace NexusPcCare
             Label body = new Label();
             body.Text = "Your local PC care assistant. I can help you see what is using space and review safe cleanup options.";
             body.ForeColor = ChatPalette.Muted;
-            body.Font = new Font("Segoe UI", 9.5F);
+            body.Font = new Font("Segoe UI", 9F);
             body.TextAlign = ContentAlignment.MiddleCenter;
             body.Location = new Point(Scale(24), Scale(55));
             body.Size = new Size(width - Scale(48), Scale(42));
@@ -48,12 +48,12 @@ namespace NexusPcCare
                 iconPlate.FillColor = ChatPalette.Bubble;
                 iconPlate.BorderColor = ChatPalette.Border;
                 iconPlate.CornerRadius = 22;
-                iconPlate.Location = new Point(Scale(22), Scale(26));
-                iconPlate.Size = new Size(Scale(112), Scale(112));
+                iconPlate.Location = new Point(Scale(22), Scale(28));
+                iconPlate.Size = new Size(Scale(76), Scale(76));
                 Label icon = new Label();
                 icon.Text = "▤";
                 icon.ForeColor = ChatPalette.Accent;
-                icon.Font = new Font("Segoe UI Symbol", 34F, FontStyle.Regular);
+                icon.Font = new Font("Segoe UI Symbol", 26F, FontStyle.Regular);
                 icon.TextAlign = ContentAlignment.MiddleCenter;
                 icon.Dock = DockStyle.Fill;
                 icon.BackColor = Color.Transparent;
@@ -80,7 +80,7 @@ namespace NexusPcCare
         private void AddTextBubble(string text, bool user)
         {
             int maxWidth = Math.Min(user ? Scale(610) : Scale(730), Math.Max(Scale(360), viewport.ClientSize.Width - Scale(90)));
-            Font font = new Font("Segoe UI", 9.7F);
+            Font font = new Font("Segoe UI", 9F);
             Size measured = TextRenderer.MeasureText(text, font, new Size(maxWidth - Scale(38), 1000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
             RoundedPanel bubble = new RoundedPanel();
             bubble.FillColor = user ? Color.FromArgb(48, 48, 48) : ChatPalette.Window;
@@ -109,7 +109,7 @@ namespace NexusPcCare
             card.Size = new Size(width, height);
             Label head = new Label();
             head.Text = title;
-            head.Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold);
+            head.Font = new Font("Segoe UI Semibold", 9.2F, FontStyle.Bold);
             head.ForeColor = ChatPalette.Text;
             head.Location = new Point(Scale(18), Scale(14));
             head.Size = new Size(width - Scale(36), Scale(22));
@@ -119,7 +119,7 @@ namespace NexusPcCare
             {
                 Label body = new Label();
                 body.Text = description;
-                body.Font = new Font("Segoe UI", 8.8F);
+                body.Font = new Font("Segoe UI", 8.2F);
                 body.ForeColor = ChatPalette.Muted;
                 body.Location = new Point(Scale(18), Scale(40));
                 body.Size = new Size(width - Scale(36), Scale(38));
@@ -152,7 +152,7 @@ namespace NexusPcCare
         {
             RoundedButton button = new RoundedButton();
             button.Text = text;
-            button.Size = new Size(width, Scale(34));
+            button.Size = new Size(width, Scale(29));
             button.Location = new Point(x, y);
             button.Primary = primary;
             button.CornerRadius = 14;
