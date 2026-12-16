@@ -1,4 +1,4 @@
-﻿param([string]$OutputName = 'Nexus PC Care.exe')
+﻿param([string]$OutputName = 'Nexus PC Care v1.3.0.exe')
 $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outputDir = Join-Path $projectDir 'dist'
