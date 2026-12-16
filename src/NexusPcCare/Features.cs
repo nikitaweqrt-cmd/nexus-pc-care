@@ -27,12 +27,13 @@ namespace NexusPcCare
             AddUserText("Find duplicates in " + root);
             BackgroundWorker worker = new BackgroundWorker();
             worker.WorkerSupportsCancellation = true;
-            AddAssistantCard("Looking for duplicates", "Comparing file contents on this PC. Large folders take a while.", 126, delegate(RoundedPanel card)
+            AddAssistantCard("Looking for duplicates", "Comparing file contents on this PC. Large folders take a while.", Scale(126), delegate(RoundedPanel card)
             {
-                AddCardButton(card, "Cancel", 18, 80, 100, delegate { if (worker.IsBusy) worker.CancelAsync(); }, false);
+                AddCardButton(card, "Cancel", Scale(18), Scale(80), Scale(100), delegate { if (worker.IsBusy) worker.CancelAsync(); }, false);
             });
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
             {
+                // passes cancellation token so inner hashing loop can be cancelled
                 List<List<FileRecord>> groups = DuplicateFinder.Find(root, delegate { return worker.CancellationPending; });
                 if (worker.CancellationPending) e.Cancel = true; else e.Result = groups;
             };
@@ -52,19 +53,19 @@ namespace NexusPcCare
             if (groups.Count == 0) { AddAssistantText("No duplicate files of 1 MB or more were found in the files I could read."); return; }
             long extra = groups.Sum(delegate(List<FileRecord> g) { return g[0].SizeBytes * (g.Count - 1); });
             int count = Math.Min(8, groups.Count);
-            AddAssistantCard(groups.Count + " sets of duplicates · " + FormatBytes(extra) + " in extra copies", "Showing the biggest. Check each copy yourself; some apps need their own.", 96 + count * 36, delegate(RoundedPanel card)
+            AddAssistantCard(groups.Count + " sets of duplicates · " + FormatBytes(extra) + " in extra copies", "Showing the biggest. Check each copy yourself; some apps need their own.", Scale(96) + count * Scale(36), delegate(RoundedPanel card)
             {
                 for (int i = 0; i < count; i++)
                 {
                     List<FileRecord> group = groups[i];
                     Label name = new Label();
                     name.Text = group.Count + " × " + Path.GetFileName(group[0].Path) + "  ·  " + FormatBytes(group[0].SizeBytes);
-                    name.SetBounds(18, 86 + i * 36, card.Width - 250, 24);
+                    name.SetBounds(Scale(18), Scale(86) + i * Scale(36), card.Width - Scale(250), Scale(24));
                     name.AutoEllipsis = true;
                     name.BackColor = Color.Transparent;
                     card.Controls.Add(name);
-                    AddCardButton(card, "Copy 1", card.Width - 218, 80 + i * 36, 95, delegate { ShowInExplorer(group[0].Path); }, false);
-                    AddCardButton(card, "Copy 2", card.Width - 115, 80 + i * 36, 95, delegate { ShowInExplorer(group[1].Path); }, false);
+                    AddCardButton(card, "Copy 1", card.Width - Scale(218), Scale(80) + i * Scale(36), Scale(95), delegate { ShowInExplorer(group[0].Path); }, false);
+                    AddCardButton(card, "Copy 2", card.Width - Scale(115), Scale(80) + i * Scale(36), Scale(95), delegate { ShowInExplorer(group[1].Path); }, false);
                 }
             });
         }
@@ -72,17 +73,29 @@ namespace NexusPcCare
         private void ShowSystemInfo()
         {
             AddUserText("Show my system info");
-            string info = SystemReport.Build();
-            int lines = info.Split('\n').Length;
-            AddAssistantCard("System info", "What Windows reports about this PC.", 130 + lines * 20, delegate(RoundedPanel card)
+            // SystemReport.Build() calls WMI; run on a background thread to avoid blocking the UI
+            BackgroundWorker worker = new BackgroundWorker();
+            worker.DoWork += delegate(object sender, DoWorkEventArgs e)
             {
-                Label text = new Label();
-                text.Text = info;
-                text.SetBounds(18, 76, card.Width - 36, lines * 20);
-                text.BackColor = Color.Transparent;
-                card.Controls.Add(text);
-                AddCardButton(card, "Copy", 18, 84 + lines * 20, 100, delegate { try { Clipboard.SetText(info); AddAssistantText("Copied."); } catch (Exception ex) { AddAssistantText("Could not copy: " + ex.Message); } }, true);
-            });
+                e.Result = SystemReport.Build();
+            };
+            worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+            {
+                if (IsDisposed) return;
+                if (e.Error != null) { AddAssistantText("System info could not be read: " + e.Error.Message); return; }
+                string info = (string)e.Result;
+                int lines = info.Split('\n').Length;
+                AddAssistantCard("System info", "What Windows reports about this PC.", Scale(130) + lines * Scale(20), delegate(RoundedPanel card)
+                {
+                    Label text = new Label();
+                    text.Text = info;
+                    text.SetBounds(Scale(18), Scale(76), card.Width - Scale(36), lines * Scale(20));
+                    text.BackColor = Color.Transparent;
+                    card.Controls.Add(text);
+                    AddCardButton(card, "Copy", Scale(18), Scale(84) + lines * Scale(20), Scale(100), delegate { try { Clipboard.SetText(info); AddAssistantText("Copied."); } catch (Exception ex) { AddAssistantText("Could not copy: " + ex.Message); } }, true);
+                });
+            };
+            worker.RunWorkerAsync();
         }
 
         private void SaveHealthReport()
@@ -92,17 +105,25 @@ namespace NexusPcCare
                 dialog.FileName = "Nexus report " + DateTime.Now.ToString("yyyy-MM-dd") + ".txt";
                 dialog.Filter = "Text file|*.txt";
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                try
+                string path = dialog.FileName;
+                // SystemReport.Build() uses WMI; run on background thread
+                BackgroundWorker worker = new BackgroundWorker();
+                worker.DoWork += delegate(object sender, DoWorkEventArgs e)
                 {
                     MonitorSnapshot s = monitor.ReadSnapshot();
                     StringBuilder report = new StringBuilder("Nexus PC Care report, " + DateTime.Now + "\r\n\r\n");
                     report.AppendLine(SystemReport.Build().Replace("\n", "\r\n"));
                     report.AppendLine("Memory in use: " + s.MemoryPercent.ToString("F0") + "%");
                     report.AppendLine("System drive full: " + s.DrivePercent.ToString("F0") + "%");
-                    File.WriteAllText(dialog.FileName, report.ToString(), Encoding.UTF8);
-                    AddAssistantText("Report saved to " + dialog.FileName);
-                }
-                catch (Exception ex) { AddAssistantText("The report could not be saved: " + ex.Message); }
+                    File.WriteAllText(path, report.ToString(), Encoding.UTF8);
+                };
+                worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+                {
+                    if (IsDisposed) return;
+                    if (e.Error != null) { AddAssistantText("The report could not be saved: " + e.Error.Message); return; }
+                    AddAssistantText("Report saved to " + path);
+                };
+                worker.RunWorkerAsync();
             }
         }
     }
