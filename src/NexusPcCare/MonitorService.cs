@@ -211,4 +211,3 @@ namespace NexusPcCare
         private static extern bool GlobalMemoryStatusEx(ref MemoryStatus buffer);
     }
 }
-

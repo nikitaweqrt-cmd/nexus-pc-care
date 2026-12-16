@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Management;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Forms;
+
+namespace NexusPcCare
+{
+    internal sealed partial class AssistantForm
+    {
+        private void BeginDuplicateScan()
+        {
+            if (diskWorker != null && diskWorker.IsBusy) { AddAssistantText("A scan is already running. Cancel it or wait for it to finish."); return; }
+            string root;
+            using (FolderBrowserDialog dialog = new FolderBrowserDialog())
+            {
+                dialog.Description = "Choose a folder to check for duplicate files of 1 MB or more. Files are read to compare them; nothing is changed.";
+                dialog.ShowNewFolderButton = false;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                root = dialog.SelectedPath;
+            }
+            AddUserText("Find duplicates in " + root);
+            BackgroundWorker worker = new BackgroundWorker();
+            worker.WorkerSupportsCancellation = true;
+            AddAssistantCard("Looking for duplicates", "Comparing file contents on this PC. Large folders take a while.", 126, delegate(RoundedPanel card)
+            {
+                AddCardButton(card, "Cancel", 18, 80, 100, delegate { if (worker.IsBusy) worker.CancelAsync(); }, false);
+            });
+            worker.DoWork += delegate(object sender, DoWorkEventArgs e)
+            {
+                List<List<FileRecord>> groups = DuplicateFinder.Find(root, delegate { return worker.CancellationPending; });
+                if (worker.CancellationPending) e.Cancel = true; else e.Result = groups;
+            };
+            worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+            {
+                if (IsDisposed) return;
+                if (e.Cancelled) { AddAssistantText("Duplicate check cancelled."); return; }
+                if (e.Error != null) { AddAssistantText("The duplicate check could not finish: " + e.Error.Message); return; }
+                ShowDuplicates((List<List<FileRecord>>)e.Result);
+            };
+            diskWorker = worker;
+            worker.RunWorkerAsync();
+        }
+
+        private void ShowDuplicates(List<List<FileRecord>> groups)
+        {
+            if (groups.Count == 0) { AddAssistantText("No duplicate files of 1 MB or more were found in the files I could read."); return; }
+            long extra = groups.Sum(delegate(List<FileRecord> g) { return g[0].SizeBytes * (g.Count - 1); });
+            int count = Math.Min(8, groups.Count);
+            AddAssistantCard(groups.Count + " sets of duplicates · " + FormatBytes(extra) + " in extra copies", "Showing the biggest. Check each copy yourself; some apps need their own.", 96 + count * 36, delegate(RoundedPanel card)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    List<FileRecord> group = groups[i];
+                    Label name = new Label();
+                    name.Text = group.Count + " × " + Path.GetFileName(group[0].Path) + "  ·  " + FormatBytes(group[0].SizeBytes);
+                    name.SetBounds(18, 86 + i * 36, card.Width - 250, 24);
+                    name.AutoEllipsis = true;
+                    name.BackColor = Color.Transparent;
+                    card.Controls.Add(name);
+                    AddCardButton(card, "Copy 1", card.Width - 218, 80 + i * 36, 95, delegate { ShowInExplorer(group[0].Path); }, false);
+                    AddCardButton(card, "Copy 2", card.Width - 115, 80 + i * 36, 95, delegate { ShowInExplorer(group[1].Path); }, false);
+                }
+            });
+        }
+
+        private void ShowSystemInfo()
+        {
+            AddUserText("Show my system info");
+            string info = SystemReport.Build();
+            int lines = info.Split('\n').Length;
+            AddAssistantCard("System info", "What Windows reports about this PC.", 130 + lines * 20, delegate(RoundedPanel card)
+            {
+                Label text = new Label();
+                text.Text = info;
+                text.SetBounds(18, 76, card.Width - 36, lines * 20);
+                text.BackColor = Color.Transparent;
+                card.Controls.Add(text);
+                AddCardButton(card, "Copy", 18, 84 + lines * 20, 100, delegate { try { Clipboard.SetText(info); AddAssistantText("Copied."); } catch (Exception ex) { AddAssistantText("Could not copy: " + ex.Message); } }, true);
+            });
+        }
+
+        private void SaveHealthReport()
+        {
+            using (SaveFileDialog dialog = new SaveFileDialog())
+            {
+                dialog.FileName = "Nexus report " + DateTime.Now.ToString("yyyy-MM-dd") + ".txt";
+                dialog.Filter = "Text file|*.txt";
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    MonitorSnapshot s = monitor.ReadSnapshot();
+                    StringBuilder report = new StringBuilder("Nexus PC Care report, " + DateTime.Now + "\r\n\r\n");
+                    report.AppendLine(SystemReport.Build().Replace("\n", "\r\n"));
+                    report.AppendLine("Memory in use: " + s.MemoryPercent.ToString("F0") + "%");
+                    report.AppendLine("System drive full: " + s.DrivePercent.ToString("F0") + "%");
+                    File.WriteAllText(dialog.FileName, report.ToString(), Encoding.UTF8);
+                    AddAssistantText("Report saved to " + dialog.FileName);
+                }
+                catch (Exception ex) { AddAssistantText("The report could not be saved: " + ex.Message); }
+            }
+        }
+    }
+
+    internal static class DuplicateFinder
+    {
+        public static List<List<FileRecord>> Find(string root, Func<bool> cancelled)
+        {
+            Dictionary<long, List<FileRecord>> bySize = new Dictionary<long, List<FileRecord>>();
+            Stack<string> pending = new Stack<string>();
+            pending.Push(root);
+            while (pending.Count > 0 && !cancelled())
+            {
+                string folder = pending.Pop();
+                try
+                {
+                    foreach (string dir in Directory.GetDirectories(folder))
+                        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0) pending.Push(dir);
+                    foreach (string file in Directory.GetFiles(folder))
+                    {
+                        FileInfo f = new FileInfo(file);
+                        if (f.Length < 1024 * 1024) continue;
+                        if (!bySize.ContainsKey(f.Length)) bySize[f.Length] = new List<FileRecord>();
+                        FileRecord r = new FileRecord();
+                        r.Path = f.FullName; r.SizeBytes = f.Length; r.Modified = f.LastWriteTime;
+                        bySize[f.Length].Add(r);
+                    }
+                }
+                catch { }
+            }
+            List<List<FileRecord>> result = new List<List<FileRecord>>();
+            foreach (List<FileRecord> same in bySize.Values.Where(delegate(List<FileRecord> l) { return l.Count > 1; }))
+            {
+                Dictionary<string, List<FileRecord>> byHash = new Dictionary<string, List<FileRecord>>();
+                foreach (FileRecord r in same)
+                {
+                    if (cancelled()) return result;
+                    try
+                    {
+                        using (SHA256 sha = SHA256.Create())
+                        using (FileStream stream = File.OpenRead(r.Path))
+                        {
+                            string key = Convert.ToBase64String(sha.ComputeHash(stream));
+                            if (!byHash.ContainsKey(key)) byHash[key] = new List<FileRecord>();
+                            byHash[key].Add(r);
+                        }
+                    }
+                    catch { }
+                }
+                result.AddRange(byHash.Values.Where(delegate(List<FileRecord> l) { return l.Count > 1; }));
+            }
+            return result.OrderByDescending(delegate(List<FileRecord> g) { return g[0].SizeBytes * (g.Count - 1); }).ToList();
+        }
+    }
+
+    internal static class SystemReport
+    {
+        public static string Build()
+        {
+            List<string> lines = new List<string>();
+            lines.Add("Windows: " + Query("Win32_OperatingSystem", "Caption"));
+            lines.Add("Processor: " + Query("Win32_Processor", "Name"));
+            lines.Add("Graphics: " + Query("Win32_VideoController", "Name"));
+            double bytes;
+            if (Double.TryParse(Query("Win32_ComputerSystem", "TotalPhysicalMemory"), out bytes))
+                lines.Add("Memory: " + (bytes / 1073741824.0).ToString("F1") + " GB");
+            try
+            {
+                TimeSpan up = DateTime.Now - ManagementDateTimeConverter.ToDateTime(Query("Win32_OperatingSystem", "LastBootUpTime"));
+                lines.Add("Running for: " + (int)up.TotalDays + " days " + up.Hours + " hours");
+            }
+            catch { }
+            float battery = SystemInformation.PowerStatus.BatteryLifePercent;
+            if (battery >= 0 && battery <= 1) lines.Add("Battery: " + (battery * 100).ToString("F0") + "%");
+            return String.Join("\n", lines.ToArray());
+        }
+
+        private static string Query(string table, string field)
+        {
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT " + field + " FROM " + table))
+                using (ManagementObjectCollection rows = searcher.Get())
+                    return String.Join(", ", rows.Cast<ManagementObject>().Select(delegate(ManagementObject o) { return Convert.ToString(o[field]).Trim(); }).ToArray());
+            }
+            catch { return "not reported"; }
+        }
+    }
+}

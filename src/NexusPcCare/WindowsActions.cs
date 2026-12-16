@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -69,7 +69,6 @@ namespace NexusPcCare
         {
             List<StartupItem> items = new List<StartupItem>();
             StartupState state = LoadXml<StartupState>(StartupStatePath) ?? new StartupState();
-            HashSet<string> disabledIds = new HashSet<string>(state.Items.Select(delegate(StartupItem x) { return x.Id; }), StringComparer.OrdinalIgnoreCase);
 
             try
             {
@@ -80,7 +79,7 @@ namespace NexusPcCare
                         foreach (string name in key.GetValueNames())
                         {
                             string id = "Run|" + name;
-                            if (disabledIds.Contains(id)) continue;
+                            
                             StartupItem item = new StartupItem();
                             item.Id = id;
                             item.Name = name;
@@ -103,7 +102,7 @@ namespace NexusPcCare
                     foreach (string file in Directory.GetFiles(startupFolder))
                     {
                         string id = "Folder|" + file;
-                        if (disabledIds.Contains(id)) continue;
+                        
                         StartupItem item = new StartupItem();
                         item.Id = id;
                         item.Name = Path.GetFileNameWithoutExtension(file);
@@ -147,6 +146,7 @@ namespace NexusPcCare
                                 throw new InvalidOperationException("This startup entry has already changed.");
                             backup.Command = Convert.ToString(key.GetValue(item.Name, "", RegistryValueOptions.DoNotExpandEnvironmentNames));
                             backup.ValueKind = key.GetValueKind(item.Name);
+                            state.Items.RemoveAll(delegate(StartupItem x) { return String.Equals(x.Id, item.Id, StringComparison.OrdinalIgnoreCase); });
                             state.Items.Add(backup);
                             SaveXml(StartupStatePath, state);
                             key.DeleteValue(item.Name, false);
@@ -158,7 +158,8 @@ namespace NexusPcCare
                             throw new FileNotFoundException("The startup shortcut is no longer available.");
                         Directory.CreateDirectory(StartupBackupFolder);
                         backup.BackupPath = Path.Combine(StartupBackupFolder, Guid.NewGuid().ToString("N") + Path.GetExtension(item.OriginalPath));
-                        state.Items.Add(backup);
+                        state.Items.RemoveAll(delegate(StartupItem x) { return String.Equals(x.Id, item.Id, StringComparison.OrdinalIgnoreCase); });
+                            state.Items.Add(backup);
                         SaveXml(StartupStatePath, state);
                         File.Move(item.OriginalPath, backup.BackupPath);
                     }
@@ -170,6 +171,8 @@ namespace NexusPcCare
                 {
                     using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
                     {
+                        if (key.GetValueNames().Contains(saved.Name, StringComparer.OrdinalIgnoreCase))
+                            throw new IOException("A startup entry with this name already exists. It was left unchanged; remove or rename it before restoring the saved entry.");
                         key.SetValue(saved.Name, saved.Command ?? "", saved.ValueKind);
                     }
                 }
@@ -286,7 +289,7 @@ namespace NexusPcCare
         {
             List<PowerPlan> plans = new List<PowerPlan>();
             string output = RunPowerCfg("/list");
-            Regex regex = new Regex(@"([0-9a-fA-F-]{36})\s+\((.*?)\)");
+            Regex regex = new Regex(@"([0-9a-fA-F-]{36})\s+\((.*)\)");
             foreach (Match match in regex.Matches(output ?? ""))
             {
                 PowerPlan plan = new PowerPlan();
@@ -408,4 +411,3 @@ namespace NexusPcCare
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
     }
 }
-

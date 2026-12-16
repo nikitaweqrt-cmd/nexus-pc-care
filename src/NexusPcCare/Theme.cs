@@ -61,5 +61,38 @@ namespace NexusPcCare
                 e.Graphics.DrawRectangle(pen, 0, 0, rect.Width - 1, rect.Height - 1);
         }
     }
-}
 
+    internal sealed class ProgressRing : Control
+    {
+        private double progress;
+
+        public ProgressRing()
+        {
+            Size = new Size(66, 66);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        public double Progress
+        {
+            get { return progress; }
+            set { progress = Math.Max(0, Math.Min(100, value)); Invalidate(); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle bounds = new Rectangle(6, 6, Width - 12, Height - 12);
+            using (Pen track = new Pen(Color.FromArgb(62, 94, 123), 6F))
+            using (Pen active = new Pen(Theme.Cyan, 6F))
+            {
+                track.StartCap = LineCap.Round;
+                track.EndCap = LineCap.Round;
+                active.StartCap = LineCap.Round;
+                active.EndCap = LineCap.Round;
+                e.Graphics.DrawArc(track, bounds, -90, 360);
+                if (progress > 0.1) e.Graphics.DrawArc(active, bounds, -90, (float)(360 * progress / 100.0));
+            }
+        }
+    }
+}

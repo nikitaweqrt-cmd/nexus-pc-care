@@ -1,32 +1,44 @@
-# Nexus PC Care
+# Nexus PC Care 1.2.0
 
-A small Windows desktop app for people who want a clearer view of a cluttered or sluggish PC. It combines a simple system check, live activity monitor, large-file finder, guided cleanup, startup controls, and reversible Windows appearance and power options.
+A portable Windows helper for disk review, cleanup suggestions, live system readings, startup management, common Windows settings, NVIDIA driver checks, and an optional animated desktop companion. The interface keeps everything in one rounded chat-style workspace.
 
-## Download
+## Start
 
-Get **Nexus PC Care.exe** from the [latest release](https://github.com/nikitaweqrt-cmd/nexus-pc-care/releases/latest). It is a portable Windows app with no installer. It targets Windows 10/11 and .NET Framework 4.x.
+Open `Nexus PC Care v1.2.0.exe`. There is no installer, and it does not request administrator access. Windows 10/11 is supported.
 
-## What it does
+## Disk review and cleanup
 
-- **Quick Check:** reads system load and scans your user temporary folder for files older than seven days. It only recommends; it does not clean automatically.
-- **Monitor:** shows CPU, memory, system-drive space and activity, plus the busiest processes.
-- **Clean up:** finds the largest files in a folder you choose and previews selected temporary files before cleanup.
-- **Startup apps:** turns current-user startup entries off and provides a restore option.
-- **Windows Look:** applies light/dark appearance presets and existing power plans with confirmation and restore controls.
+- **Analyze this PC** scans the Windows system drive for files of 100 MB or more, checks the current account's temporary files older than seven days, and reads the Recycle Bin total. It runs as a cancellable background scan. It reads names, sizes, and dates only; it does not open file contents. Reparse point folders are skipped, and inaccessible files/folders are reported as skipped.
+- **Choose a folder** performs the same read-only large-file review on one folder or drive selected by the user.
+- Large-file results are for inspection and are never deleted by Nexus.
+- Temporary-file cleanup shows the exact selected files and asks before removal. Before deleting, Nexus checks that each file is still in the current user's temp folder, is still older than seven days, and still has the same size and modified time as the scan.
+- Emptying the Recycle Bin is a separate permanent-delete action with its own confirmation.
 
-## Before using cleanup
+Suggestions use local age/size rules. The chat box routes common requests to local Windows actions; it is not a cloud AI model and sends no PC data to a service. Disk scans require a deliberate click and do not run in the background.
 
-- Selected temporary files are permanently deleted after confirmation.
-- Emptying the Recycle Bin permanently removes its contents and requires a separate confirmation.
-- Large-file scanning never deletes files. Review them in Explorer before removing anything.
-- Startup and appearance restore data is saved under `%LOCALAPPDATA%\\NexusPcCare`.
-- Nexus PC Care does not change machine-wide startup entries, disable services, clear browser data, or run in the background. It does not need administrator access.
-- The executable is unsigned, so Windows SmartScreen may show an unknown-publisher notice. Run it only if you trust the source.
+## Other tools
+
+- **PC monitor:** CPU, memory, system-drive space, disk activity, and processes with the highest recent CPU use. Windows Task Manager is one click away.
+- **Startup apps:** manage and restore supported startup entries for the current Windows account. Nexus saves restore data under `%LOCALAPPDATA%\NexusPcCare`.
+- **Windows settings:** apply or restore the current account's appearance preferences, choose an existing power plan, and open the matching Windows Settings pages.
+- **Drivers:** see the display adapter's version, date, signer details when reported, and Windows device warning code. For NVIDIA graphics, use NVIDIA App → Drivers to check the official compatible Game Ready or Studio offer. Nexus does not download or install driver packages. Other optional driver updates open Windows Update.
+- **Desktop companion:** show Niko, a draggable, animated desktop robot. Niko can be hidden or reopened and does not launch automatically.
 
 ## Build from source
 
-Source files and `Build.ps1` are in [`src/NexusPcCare`](src/NexusPcCare). The script uses the .NET Framework compiler already available on Windows.
+Extract this source archive and run in PowerShell:
 
-## Workflow references
+```powershell
+.\Build.ps1 -OutputName 'Nexus PC Care.exe'
+```
 
-The Quick Check and storage workflows take inspiration from [Microsoft PC Manager](https://pcmanager.microsoft.com/en-us), [WinDirStat](https://windirstat.net/), and [Wintoys](https://apps.microsoft.com/detail/9p8ltpgcbzxd?gl=US&hl=en-US). Nexus PC Care uses original UI, names, and implementation.
+The build uses the Windows .NET Framework C# compiler, WinForms, WMI, and the included companion artwork. No NuGet package or network access is needed. The executable is unsigned, so SmartScreen may show an unknown-publisher warning.
+
+
+## New in 1.2
+
+- Find duplicates: reads file contents on this PC to compare them; never deletes.
+- System info and a saved text health report.
+- Fixed: window buttons off-screen, edge resizing, maximize covering the taskbar, clipped buttons, repeated chat bubbles.
+
+To build, double-click `src\NexusPcCare\Build.bat`. The app is created in `dist`.

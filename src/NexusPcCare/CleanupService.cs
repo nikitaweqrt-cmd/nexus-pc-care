@@ -18,6 +18,7 @@ namespace NexusPcCare
         public List<FileRecord> Files = new List<FileRecord>();
         public long TotalBytes;
         public int FileCount;
+        public int MatchCount;
         public int SkippedCount;
     }
 
@@ -39,6 +40,7 @@ namespace NexusPcCare
             {
                 result.FileCount++;
                 if (info.Length < minimumBytes) return;
+                result.MatchCount++;
                 result.Files.Add(ToRecord(info));
                 result.Files = result.Files.OrderByDescending(delegate(FileRecord f) { return f.SizeBytes; }).Take(MaxLargeFiles).ToList();
             }, result);
@@ -78,30 +80,33 @@ namespace NexusPcCare
             {
                 if (cancelled != null && cancelled()) break;
                 string folder = pending.Pop();
-                string[] directories;
-                try { directories = Directory.GetDirectories(folder); }
-                catch { result.SkippedCount++; continue; }
-                for (int i = 0; i < directories.Length; i++)
+                try
                 {
-                    try
+                    foreach (string directory in Directory.EnumerateDirectories(folder))
                     {
-                        FileAttributes attrs = File.GetAttributes(directories[i]);
-                        if ((attrs & FileAttributes.ReparsePoint) == 0) pending.Push(directories[i]);
+                        if (cancelled != null && cancelled()) return;
+                        try
+                        {
+                            FileAttributes attrs = File.GetAttributes(directory);
+                            if ((attrs & FileAttributes.ReparsePoint) == 0) pending.Push(directory);
+                        }
+                        catch { result.SkippedCount++; }
                     }
-                    catch { result.SkippedCount++; }
                 }
+                catch { result.SkippedCount++; }
 
-                string[] files;
-                try { files = Directory.GetFiles(folder); }
-                catch { result.SkippedCount++; continue; }
-                for (int i = 0; i < files.Length; i++)
+                try
                 {
-                    if (cancelled != null && cancelled()) return;
-                    try { onFile(new FileInfo(files[i])); }
-                    catch { result.SkippedCount++; }
-                    visited++;
-                    if (progress != null && visited % 100 == 0) progress(visited);
+                    foreach (string file in Directory.EnumerateFiles(folder))
+                    {
+                        if (cancelled != null && cancelled()) return;
+                        try { onFile(new FileInfo(file)); }
+                        catch { result.SkippedCount++; }
+                        visited++;
+                        if (progress != null && visited % 100 == 0) progress(visited);
+                    }
                 }
+                catch { result.SkippedCount++; }
             }
             if (progress != null) progress(visited);
         }
@@ -115,21 +120,28 @@ namespace NexusPcCare
             return record;
         }
 
-        public static int DeleteSelectedTempFiles(IEnumerable<string> paths, out long freedBytes, out int failures)
+        public static int DeleteSelectedTempFiles(IEnumerable<FileRecord> files, DateTime cutoff, out long freedBytes, out int failures)
         {
             freedBytes = 0;
             failures = 0;
             string root = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             int deleted = 0;
-            foreach (string candidate in paths)
+            foreach (FileRecord candidate in files)
             {
                 try
                 {
-                    string fullPath = Path.GetFullPath(candidate);
+                    if (candidate == null || String.IsNullOrEmpty(candidate.Path)) { failures++; continue; }
+                    string fullPath = Path.GetFullPath(candidate.Path);
                     if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { failures++; continue; }
                     FileInfo info = new FileInfo(fullPath);
                     if (!info.Exists) continue;
                     long size = info.Length;
+                    DateTime modified = info.LastWriteTime;
+                    if (size != candidate.SizeBytes || modified != candidate.Modified || modified >= cutoff)
+                    {
+                        failures++;
+                        continue;
+                    }
                     File.Delete(fullPath);
                     freedBytes += size;
                     deleted++;
@@ -172,4 +184,3 @@ namespace NexusPcCare
         private static extern int SHEmptyRecycleBin(IntPtr owner, string rootPath, int flags);
     }
 }
-
