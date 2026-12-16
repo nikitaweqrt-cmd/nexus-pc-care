@@ -10,7 +10,9 @@ namespace NexusPcCare
     {
         private void ShowStartup()
         {
+            SetNavigation("settings");
             AddUserText("Review startup apps");
+            int generation = chatGeneration;
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
             {
@@ -18,12 +20,12 @@ namespace NexusPcCare
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                if (IsDisposed) return;
+                if (!IsCurrentChat(generation)) return;
                 if (e.Error != null) { AddAssistantText("Startup items could not be read: " + e.Error.Message); return; }
                 List<StartupItem> items = (List<StartupItem>)e.Result;
-                if (items.Count == 0) { AddAssistantText("No current-user startup entries were found. Nexus only manages entries for this Windows account."); return; }
+                if (items.Count == 0) { AddAssistantText("No current-user startup entries were found. Clean only manages entries for this Windows account."); return; }
                 int rows = Math.Min(10, items.Count);
-                AddAssistantCard("Startup apps · this Windows account", "Turn off only entries you recognize. Nexus saves a restore copy.", Scale(160) + rows * Scale(24), delegate(RoundedPanel card)
+                AddAssistantCard("Startup apps · this Windows account", "Turn off only entries you recognize. Clean saves a restore copy.", Scale(160) + rows * Scale(24), delegate(RoundedPanel card)
                 {
                     CheckedListBox list = MakeChecklist(Scale(18), Scale(83), card.Width - Scale(36), rows * Scale(24) + 2);
                     for (int i = 0; i < rows; i++) list.Items.Add(new StartupChoice(items[i]));

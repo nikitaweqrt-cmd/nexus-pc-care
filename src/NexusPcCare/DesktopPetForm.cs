@@ -13,6 +13,7 @@ namespace NexusPcCare
     {
         private readonly NikoForm niko;
         private readonly Action   openNexus;
+        private Timer tipTimer;
 
         public DesktopPetForm(Action openNexus)
         {
@@ -56,32 +57,37 @@ namespace NexusPcCare
             if (!niko.IsDisposed)
             {
                 niko.Show();
-                // Show a friendly scanning state for a moment
+                if (tipTimer != null)
+                {
+                    tipTimer.Stop();
+                    tipTimer.Dispose();
+                }
                 niko.NikoState = NikoState.Scanning;
-                Timer t = new Timer();
-                t.Interval = 1200;
-                t.Tick += delegate { t.Stop(); t.Dispose(); if (!niko.IsDisposed) niko.NikoState = NikoState.Calm; };
-                t.Start();
+                tipTimer = new Timer();
+                tipTimer.Interval = 1200;
+                tipTimer.Tick += delegate
+                {
+                    Timer completed = tipTimer;
+                    tipTimer = null;
+                    completed.Stop();
+                    completed.Dispose();
+                    if (!niko.IsDisposed) niko.NikoState = NikoState.Calm;
+                };
+                tipTimer.Start();
             }
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
+            if (tipTimer != null)
+            {
+                tipTimer.Stop();
+                tipTimer.Dispose();
+                tipTimer = null;
+            }
             if (!niko.IsDisposed) niko.Close();
             niko.Dispose();
         }
-    }
-
-    // PetArtwork kept as an empty stub so any stray reference compiles.
-    // The old PNG-based artwork is no longer used (NikoForm is GDI+ drawn).
-    internal static class PetArtwork
-    {
-        // shortcut: PNG artwork removed; NikoForm draws itself with GDI+.
-        // If a caller still references these methods, they will throw at
-        // runtime -- remove the callers when the old ShowCompanionCard card
-        // is updated.
-        public static System.Drawing.Image LoadOpenFrame()  { throw new NotSupportedException("PNG artwork replaced by GDI+ NikoForm."); }
-        public static System.Drawing.Image LoadBlinkFrame() { throw new NotSupportedException("PNG artwork replaced by GDI+ NikoForm."); }
     }
 }

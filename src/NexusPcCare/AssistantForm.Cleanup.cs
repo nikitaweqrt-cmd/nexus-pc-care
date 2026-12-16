@@ -29,7 +29,7 @@ namespace NexusPcCare
             if (diskWorker != null && diskWorker.IsBusy) { AddAssistantText("A disk scan is already running. Cancel it or wait for the current review to finish."); return; }
             using (FolderBrowserDialog dialog = new FolderBrowserDialog())
             {
-                dialog.Description = "Choose a drive or folder for a read-only scan. Selecting a drive root gives a broader review and may take longer. Nexus reads file names, sizes and dates only, plus your temporary files; nothing is deleted during a scan.";
+                dialog.Description = "Choose a drive or folder for a read-only scan. Selecting a drive root gives a broader review and may take longer. Clean reads file names, sizes and dates only, plus your temporary files; nothing is deleted during a scan.";
                 dialog.ShowNewFolderButton = false;
                 dialog.SelectedPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -49,6 +49,7 @@ namespace NexusPcCare
 
         private void StartDiskScan(string root)
         {
+            int generation = chatGeneration;
             bool wholeDrive = !String.IsNullOrEmpty(root) && String.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase);
             string scanDescription = root == null
                 ? "Looking for temporary files older than seven days and checking the Recycle Bin."
@@ -56,6 +57,7 @@ namespace NexusPcCare
                     ? "Scanning " + root + " for large files. A whole-drive scan can take longer; cancel any time. File contents are never opened."
                     : "Looking for large files in " + root + ". File contents are never opened."
                         + " Old temporary files and the Recycle Bin are checked separately.";
+            ProgressBar activity = null;
             RoundedPanel progressCard = AddAssistantCard("Checking your disk", scanDescription, Scale(112), delegate(RoundedPanel card)
             {
                 progressMessage = new Label();
@@ -72,6 +74,16 @@ namespace NexusPcCare
                 cancelScanButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 cancelScanButton.Click += delegate { if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync(); };
                 card.Controls.Add(cancelScanButton);
+                if (UiAnimation.IsEnabled())
+                {
+                    activity = new ProgressBar();
+                    activity.AccessibleName = "Disk scan in progress";
+                    activity.Style = ProgressBarStyle.Marquee;
+                    activity.MarqueeAnimationSpeed = 40;
+                    activity.SetBounds(Scale(18), Scale(102), card.Width - Scale(36), Scale(4));
+                    activity.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                    card.Controls.Add(activity);
+                }
             });
 
             DateTime cutoff = DateTime.Now.AddDays(-7);
@@ -96,19 +108,23 @@ namespace NexusPcCare
             };
             worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e)
             {
+                if (generation != chatGeneration || IsDisposed) return;
                 if (progressMessage != null && !progressMessage.IsDisposed) progressMessage.Text = "Scanned " + e.ProgressPercentage.ToString("N0") + " files…";
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Enabled = false;
+                if (activity != null && !activity.IsDisposed) activity.Dispose();
+                if (diskWorker == worker) diskWorker = null;
+                if (generation != chatGeneration || IsDisposed) return;
+                if (cancelScanButton != null && !cancelScanButton.IsDisposed)
+                {
+                    cancelScanButton.Enabled = false;
+                    cancelScanButton.Visible = false;
+                }
                 if (progressMessage != null && !progressMessage.IsDisposed) progressMessage.Text = "Scan finished.";
                 if (e.Cancelled) { AddAssistantText("Scan cancelled. No files were changed."); return; }
                 if (e.Error != null) { AddAssistantText("The scan could not finish: " + e.Error.Message + ". No files were changed."); return; }
-                lastScan = (ScanOutcome)e.Result;
-                latestTemp = lastScan.Temp;
-                latestLarge = lastScan.Large == null ? new List<FileRecord>() : lastScan.Large.Files;
-                latestRecycle = lastScan.Recycle;
-                ShowDiskRecommendations(lastScan);
+                ShowDiskRecommendations((ScanOutcome)e.Result);
             };
             diskWorker = worker;
             worker.RunWorkerAsync(root);
@@ -120,7 +136,8 @@ namespace NexusPcCare
             int totalLarge = result.Large == null ? 0 : result.Large.MatchCount;
             string summary = "Old temporary files: " + result.Temp.FileCount.ToString("N0") + " · " + FormatBytes(result.Temp.TotalBytes) + "\n" +
                 "Large files in scanned location: " + totalLarge.ToString("N0") + " · " + largeCount + " shown\n" +
-                "Recycle Bin: " + (result.Recycle == null ? "unavailable" : result.Recycle.Items.ToString("N0") + " items · " + FormatBytes(result.Recycle.Bytes));
+                "Recycle Bin: " + (result.Recycle == null ? "unavailable" : result.Recycle.Items.ToString("N0") + " items · " + FormatBytes(result.Recycle.Bytes)) + "\n" +
+                "Unreadable locations: " + ((result.Temp == null ? 0 : result.Temp.SkippedCount) + (result.Large == null ? 0 : result.Large.SkippedCount)).ToString("N0");
             string guidance = result.Temp.FileCount == 0 && largeCount == 0 && (result.Recycle == null || result.Recycle.Items == 0)
                 ? "I found no cleanup candidates in these checks."
                 : "Suggestions are based on age and size only. Large files may be important, so inspect them before removing anything.";
@@ -129,17 +146,37 @@ namespace NexusPcCare
             {
                 Label summaryLabel = new Label();
                 summaryLabel.Text = summary;
-                summaryLabel.Font = new Font("Segoe UI", 8.8F);
+                summaryLabel.Font = UiTypography.SecondaryFont;
                 summaryLabel.ForeColor = ChatPalette.Text;
                 summaryLabel.Location = new Point(Scale(18), Scale(84));
-                summaryLabel.Size = new Size(Scale(650), Scale(62));
+                summaryLabel.Size = new Size(card.ClientSize.Width - Scale(36), Scale(62));
+                summaryLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 summaryLabel.BackColor = Color.Transparent;
                 card.Controls.Add(summaryLabel);
 
-                AddCardButton(card, "Review old temp files", Scale(18), Scale(174), Scale(165), delegate { ReviewTempFiles(result.Temp, result.Cutoff); }, result.Temp.FileCount > 0);
-                AddCardButton(card, "Show largest files", Scale(192), Scale(174), Scale(150), delegate { ShowLargeFiles(result); }, largeCount > 0);
-                AddCardButton(card, "Empty Recycle Bin…", Scale(352), Scale(174), Scale(150), delegate { EmptyRecycleBin(result.Recycle); }, result.Recycle != null && result.Recycle.Items > 0);
-                AddCardButton(card, "Scan another folder", Scale(512), Scale(174), Scale(170), delegate { BeginFolderAnalysis(); }, true);
+                RoundedButton[] actions = new RoundedButton[]
+                {
+                    AddCardButton(card, "Review old temp files", 0, 0, 0, delegate { ReviewTempFiles(result.Temp, result.Cutoff); }, result.Temp.FileCount > 0),
+                    AddCardButton(card, "Show largest files", 0, 0, 0, delegate { ShowLargeFiles(result); }, largeCount > 0),
+                    AddCardButton(card, "Empty Recycle Bin…", 0, 0, 0, delegate { EmptyRecycleBin(result.Recycle); }, result.Recycle != null && result.Recycle.Items > 0),
+                    AddCardButton(card, "Scan another folder", 0, 0, 0, delegate { BeginFolderAnalysis(); }, true)
+                };
+                Action layoutActions = delegate
+                {
+                    int margin = Scale(18);
+                    int gap = Scale(10);
+                    int buttonWidth = (card.ClientSize.Width - margin * 2 - gap) / 2;
+                    int buttonHeight = Scale(29);
+                    int rowGap = Scale(8);
+                    for (int i = 0; i < actions.Length; i++)
+                    {
+                        int x = margin + (i % 2) * (buttonWidth + gap);
+                        int y = Scale(174) + (i / 2) * (buttonHeight + rowGap);
+                        actions[i].SetBounds(x, y, buttonWidth, buttonHeight);
+                    }
+                };
+                card.SizeChanged += delegate { layoutActions(); };
+                layoutActions();
             });
 
             if (result.Temp.FileCount > 0) AddAssistantText("You can review temporary files older than seven days. Changed or newer files will be skipped if you later choose to remove them.");
@@ -151,7 +188,7 @@ namespace NexusPcCare
             if (result == null || result.Files.Count == 0) { AddAssistantText("There are no listed temporary files to review. Scan again to refresh this result."); return; }
             int rows = Math.Min(12, result.Files.Count);
             int height = Scale(210) + rows * Scale(24);
-            AddAssistantCard("Review old temporary files", "Select only files you recognize as disposable. Nexus rechecks each file before removal.", height, delegate(RoundedPanel card)
+            AddAssistantCard("Review old temporary files", "Select only files you recognize as disposable. Clean rechecks each file before removal.", height, delegate(RoundedPanel card)
             {
                 CheckedListBox list = MakeChecklist(Scale(18), Scale(83), card.Width - Scale(36), rows * Scale(24) + 2);
                 list.IntegralHeight = false;
@@ -179,7 +216,7 @@ namespace NexusPcCare
         {
             if (result == null || result.Large == null || result.Large.Files.Count == 0) { AddAssistantText("No large files were found in the selected folder."); return; }
             int count = Math.Min(7, result.Large.Files.Count);
-            AddAssistantCard("Largest files · " + DisplayScanLocation(result.Root), "These files are only candidates for review. Nexus does not delete large files.", Scale(115) + count * Scale(36), delegate(RoundedPanel card)
+            AddAssistantCard("Largest files · " + DisplayScanLocation(result.Root), "These files are only candidates for review. Clean does not delete large files.", Scale(115) + count * Scale(36), delegate(RoundedPanel card)
             {
                 for (int i = 0; i < count; i++)
                 {
@@ -187,9 +224,10 @@ namespace NexusPcCare
                     Label name = new Label();
                     name.Text = Path.GetFileName(file.Path) + "  ·  " + FormatBytes(file.SizeBytes);
                     name.Location = new Point(Scale(18), Scale(82) + i * Scale(36));
-                    name.Size = new Size(card.Width - Scale(145), Scale(26));
+                    name.Size = new Size(card.Width - Scale(182), Scale(26));
+                    name.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                     name.ForeColor = ChatPalette.Text;
-                    name.Font = new Font("Segoe UI", 8.5F);
+                    name.Font = UiTypography.SmallFont;
                     name.BackColor = Color.Transparent;
                     name.AutoEllipsis = true;
                     name.Tag = file.Path;
@@ -199,7 +237,7 @@ namespace NexusPcCare
                     show.Size = new Size(Scale(128), Scale(28));
                     show.Location = new Point(card.Width - Scale(148), Scale(80) + i * Scale(36));
                     show.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                    show.Font = new Font("Segoe UI", 7.8F);
+                    show.Font = UiTypography.CaptionFont;
                     show.Click += delegate { ShowInExplorer(file.Path); };
                     card.Controls.Add(show);
                 }

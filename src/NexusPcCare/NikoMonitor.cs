@@ -2,196 +2,231 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using System.Threading;
 
 namespace NexusPcCare
 {
-    // Fires AlertRaised when disk > 85 % or memory stays > 90 % for 10+ seconds.
-    // Poll interval: 5 seconds. Never modifies any file or process.
     internal sealed class NikoMonitor : IDisposable
     {
-        // ---- public event ----
-        public event EventHandler<NikoAlertEventArgs> AlertRaised;
-
-        // ---- constants ----
-        private const double DiskThreshold   = 85.0;
+        private const double DiskThreshold = 85.0;
         private const double MemoryThreshold = 90.0;
-        private const int    MemorySustainMs = 10000;   // 10 s
-        private const int    PollIntervalMs  = 5000;
+        private const int MemorySustainMs = 10000;
+        private const int PollIntervalMs = 5000;
 
-        // ---- state ----
-        private readonly Timer pollTimer = new Timer();
+        private readonly Timer pollTimer;
         private DateTime memoryHighSince = DateTime.MinValue;
-        private bool     memoryHigh;
+        private bool memoryHigh;
+        private bool memoryAlertRaised;
+        private bool diskHigh;
+        private bool errorReported;
+        private int polling;
+        private bool disposed;
+
+        public event EventHandler<NikoAlertEventArgs> AlertRaised;
+        public event EventHandler<NikoMonitorErrorEventArgs> MonitoringError;
 
         public NikoMonitor()
         {
-            pollTimer.Interval = PollIntervalMs;
-            pollTimer.Tick += delegate { Poll(); };
+            pollTimer = new Timer(Poll, null, Timeout.Infinite, Timeout.Infinite);
         }
 
-        public void Start() { pollTimer.Start(); }
-        public void Stop()  { pollTimer.Stop();  }
+        public void Start()
+        {
+            if (disposed) throw new ObjectDisposedException("NikoMonitor");
+            pollTimer.Change(0, PollIntervalMs);
+        }
+
+        public void Stop()
+        {
+            if (!disposed) pollTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
 
         public void Dispose()
         {
-            pollTimer.Stop();
+            if (disposed) return;
+            disposed = true;
             pollTimer.Dispose();
         }
 
-        private void Poll()
+        private void Poll(object state)
         {
+            if (disposed || Interlocked.Exchange(ref polling, 1) != 0) return;
             try
             {
-                double diskPct    = ReadDiskPercent();
-                double memoryPct  = ReadMemoryPercent();
-                string topProcess = ReadTopMemoryProcess();
-                string bigFolder  = ReadBiggestFolder();
-
-                // ---- disk alert ----
-                if (diskPct > DiskThreshold)
+                double diskPercent;
+                double memoryPercent;
+                if (!TryReadDiskPercent(out diskPercent) || !TryReadMemoryPercent(out memoryPercent))
                 {
-                    string msg = "System drive is " + diskPct.ToString("F0") + "% full.\nLargest folder: " + bigFolder;
-                    Fire(NikoAlertKind.Disk, msg);
+                    ReportMonitoringError("Windows did not provide current disk or memory readings.");
+                    return;
                 }
 
-                // ---- memory alert (sustained) ----
-                if (memoryPct > MemoryThreshold)
+                errorReported = false;
+                if (diskPercent > DiskThreshold)
+                {
+                    if (!diskHigh)
+                    {
+                        diskHigh = true;
+                        string largestFolder = ReadBiggestFolder();
+                        Fire(NikoAlertKind.Disk, "System drive is " + diskPercent.ToString("F0")
+                            + "% full.\nLargest folder: " + largestFolder);
+                    }
+                }
+                else diskHigh = false;
+
+                if (memoryPercent > MemoryThreshold)
                 {
                     if (!memoryHigh)
                     {
                         memoryHigh = true;
+                        memoryAlertRaised = false;
                         memoryHighSince = DateTime.UtcNow;
                     }
-                    else if ((DateTime.UtcNow - memoryHighSince).TotalMilliseconds >= MemorySustainMs)
+                    else if (!memoryAlertRaised && (DateTime.UtcNow - memoryHighSince).TotalMilliseconds >= MemorySustainMs)
                     {
-                        string msg = "Memory is " + memoryPct.ToString("F0") + "% used.\nTop process: " + topProcess;
-                        Fire(NikoAlertKind.Memory, msg);
-                        // reset so the next sustained burst fires again
-                        memoryHigh = false;
-                        memoryHighSince = DateTime.MinValue;
+                        memoryAlertRaised = true;
+                        Fire(NikoAlertKind.Memory, "Memory is " + memoryPercent.ToString("F0")
+                            + "% used.\nTop process: " + ReadTopMemoryProcess());
                     }
                 }
                 else
                 {
                     memoryHigh = false;
+                    memoryAlertRaised = false;
                     memoryHighSince = DateTime.MinValue;
                 }
             }
-            catch { /* never crash the host */ }
+            catch (Exception ex)
+            {
+                ReportMonitoringError(ex.Message);
+            }
+            finally { Interlocked.Exchange(ref polling, 0); }
+        }
+
+        private void ReportMonitoringError(string message)
+        {
+            if (disposed || errorReported) return;
+            errorReported = true;
+            EventHandler<NikoMonitorErrorEventArgs> handler = MonitoringError;
+            if (handler != null) handler(this, new NikoMonitorErrorEventArgs(message));
         }
 
         private void Fire(NikoAlertKind kind, string message)
         {
             EventHandler<NikoAlertEventArgs> handler = AlertRaised;
-            if (handler != null)
-                handler(this, new NikoAlertEventArgs(kind, message));
+            if (handler != null) handler(this, new NikoAlertEventArgs(kind, message));
         }
 
-        // ---- metric helpers ----
-
-        private static double ReadDiskPercent()
+        private static bool TryReadDiskPercent(out double percent)
         {
-            try
-            {
-                DriveInfo drive = new DriveInfo(
-                    Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.System)));
-                if (!drive.IsReady || drive.TotalSize <= 0) return 0;
-                return 100.0 * (drive.TotalSize - drive.AvailableFreeSpace) / drive.TotalSize;
-            }
-            catch { return 0; }
+            percent = 0;
+            string systemPath = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string root = Path.GetPathRoot(systemPath);
+            if (String.IsNullOrEmpty(root)) return false;
+            DriveInfo drive = new DriveInfo(root);
+            if (!drive.IsReady || drive.TotalSize <= 0) return false;
+            percent = 100.0 * (drive.TotalSize - drive.AvailableFreeSpace) / drive.TotalSize;
+            return true;
         }
 
-        private static double ReadMemoryPercent()
+        private static bool TryReadMemoryPercent(out double percent)
         {
-            MemStatus status = new MemStatus();
-            status.Length = (uint)Marshal.SizeOf(typeof(MemStatus));
-            if (!GlobalMemoryStatusEx(ref status) || status.TotalPhysical == 0) return 0;
-            return 100.0 * (status.TotalPhysical - status.AvailablePhysical) / status.TotalPhysical;
+            percent = 0;
+            MemoryStatus status = new MemoryStatus();
+            status.Length = (uint)Marshal.SizeOf(typeof(MemoryStatus));
+            if (!GlobalMemoryStatusEx(ref status) || status.TotalPhysical == 0) return false;
+            percent = 100.0 * (status.TotalPhysical - status.AvailablePhysical) / status.TotalPhysical;
+            return true;
         }
 
-        // Returns "ProcessName (NNN MB)" for the top RSS process
         private static string ReadTopMemoryProcess()
         {
             string best = "unknown";
             double bestMb = 0;
-            foreach (Process proc in Process.GetProcesses())
+            foreach (Process process in Process.GetProcesses())
             {
                 try
                 {
-                    double mb = proc.WorkingSet64 / (1024.0 * 1024.0);
-                    if (mb > bestMb)
+                    double megabytes = process.WorkingSet64 / (1024.0 * 1024.0);
+                    if (megabytes > bestMb)
                     {
-                        bestMb = mb;
-                        best = proc.ProcessName + " (" + bestMb.ToString("F0") + " MB)";
+                        bestMb = megabytes;
+                        best = process.ProcessName + " (" + bestMb.ToString("F0") + " MB)";
                     }
                 }
                 catch { }
-                finally { proc.Dispose(); }
+                finally { process.Dispose(); }
             }
             return best;
         }
 
-        // Returns the name + size of the largest immediate subfolder of the system drive root
         private static string ReadBiggestFolder()
         {
-            try
+            string systemPath = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string root = Path.GetPathRoot(systemPath);
+            if (String.IsNullOrEmpty(root)) return "unavailable";
+            string best = "unknown";
+            long bestBytes = 0;
+            int skipped = 0;
+            foreach (string directory in Directory.GetDirectories(root))
             {
-                string root = Path.GetPathRoot(
-                    Environment.GetFolderPath(Environment.SpecialFolder.System));
-                string best = "unknown";
-                long bestBytes = 0;
-                foreach (string dir in Directory.GetDirectories(root))
+                try
                 {
-                    try
+                    long bytes = QuickDirectorySize(directory, 2, ref skipped);
+                    if (bytes > bestBytes)
                     {
-                        long size = QuickDirSize(dir, 2 /*depth*/);
-                        if (size > bestBytes)
-                        {
-                            bestBytes = size;
-                            best = Path.GetFileName(dir) + " (" + FormatBytes(size) + ")";
-                        }
+                        bestBytes = bytes;
+                        best = Path.GetFileName(directory) + " (" + FormatBytes(bytes) + ")";
                     }
-                    catch { }
                 }
-                return best;
+                catch { skipped++; }
             }
-            catch { return "unknown"; }
+            if (skipped > 0) best += " · some folders could not be read";
+            return best;
         }
 
-        // Shallow recursive size (capped by depth to stay fast)
-        private static long QuickDirSize(string path, int depth)
+        private static long QuickDirectorySize(string path, int depth, ref int skipped)
         {
             if (depth < 0) return 0;
             long total = 0;
-            try
+            string[] files;
+            try { files = Directory.GetFiles(path); }
+            catch { skipped++; files = new string[0]; }
+            foreach (string file in files)
             {
-                foreach (string file in Directory.GetFiles(path))
-                {
-                    try { total += new FileInfo(file).Length; } catch { }
-                }
-                if (depth > 0)
-                    foreach (string sub in Directory.GetDirectories(path))
-                        try { total += QuickDirSize(sub, depth - 1); } catch { }
+                try { total += new FileInfo(file).Length; }
+                catch { skipped++; }
             }
-            catch { }
+            if (depth > 0)
+            {
+                string[] directories;
+                try { directories = Directory.GetDirectories(path); }
+                catch { skipped++; directories = new string[0]; }
+                foreach (string directory in directories)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) == 0)
+                            total += QuickDirectorySize(directory, depth - 1, ref skipped);
+                    }
+                    catch { skipped++; }
+                }
+            }
             return total;
         }
 
         private static string FormatBytes(long bytes)
         {
             if (bytes >= 1073741824L) return (bytes / 1073741824.0).ToString("F1") + " GB";
-            if (bytes >= 1048576L)   return (bytes / 1048576.0).ToString("F1") + " MB";
+            if (bytes >= 1048576L) return (bytes / 1048576.0).ToString("F1") + " MB";
             return (bytes / 1024.0).ToString("F1") + " KB";
         }
 
-        // ---- P/Invoke ----
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        private struct MemStatus
+        private struct MemoryStatus
         {
-            public uint  Length;
-            public uint  MemoryLoad;
+            public uint Length;
+            public uint MemoryLoad;
             public ulong TotalPhysical;
             public ulong AvailablePhysical;
             public ulong TotalPageFile;
@@ -202,19 +237,29 @@ namespace NexusPcCare
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern bool GlobalMemoryStatusEx(ref MemStatus buffer);
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatus buffer);
     }
 
     internal enum NikoAlertKind { Disk, Memory }
 
     internal sealed class NikoAlertEventArgs : EventArgs
     {
-        public NikoAlertKind Kind    { get; private set; }
-        public string        Message { get; private set; }
+        public NikoAlertKind Kind { get; private set; }
+        public string Message { get; private set; }
 
         public NikoAlertEventArgs(NikoAlertKind kind, string message)
         {
-            Kind    = kind;
+            Kind = kind;
+            Message = message;
+        }
+    }
+
+    internal sealed class NikoMonitorErrorEventArgs : EventArgs
+    {
+        public string Message { get; private set; }
+
+        public NikoMonitorErrorEventArgs(string message)
+        {
             Message = message;
         }
     }
