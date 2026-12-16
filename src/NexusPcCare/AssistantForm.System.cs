@@ -183,6 +183,17 @@ namespace NexusPcCare
             });
         }
 
+        private void ShowPerformanceTips()
+        {
+            AddUserText("Performance tips");
+            AddAssistantCard("Improve PC performance", "Check current resource use, review apps that start with Windows, or use Work setup for a temporary focus profile. Nothing is changed until you choose an action.", Scale(154), delegate(RoundedPanel card)
+            {
+                AddCardButton(card, "Check PC usage", Scale(18), Scale(96), Scale(145), delegate { ShowMonitor(); }, true);
+                AddCardButton(card, "Review startup apps", Scale(174), Scale(96), Scale(165), delegate { ShowStartup(); }, false);
+                AddCardButton(card, "Work setup", Scale(350), Scale(96), Scale(130), delegate { ShowWorkSetup(); }, false);
+            });
+        }
+
         private void ShowWindowsTools()
         {
             AddUserText("Show Windows appearance and power settings");

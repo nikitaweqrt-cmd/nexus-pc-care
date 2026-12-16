@@ -49,6 +49,7 @@ namespace NexusPcCare
 
         private void StartDiskScan(string root)
         {
+            int generation = chatGeneration;
             bool wholeDrive = !String.IsNullOrEmpty(root) && String.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase);
             string scanDescription = root == null
                 ? "Looking for temporary files older than seven days and checking the Recycle Bin."
@@ -56,6 +57,7 @@ namespace NexusPcCare
                     ? "Scanning " + root + " for large files. A whole-drive scan can take longer; cancel any time. File contents are never opened."
                     : "Looking for large files in " + root + ". File contents are never opened."
                         + " Old temporary files and the Recycle Bin are checked separately.";
+            ProgressBar activity = null;
             RoundedPanel progressCard = AddAssistantCard("Checking your disk", scanDescription, Scale(112), delegate(RoundedPanel card)
             {
                 progressMessage = new Label();
@@ -72,6 +74,16 @@ namespace NexusPcCare
                 cancelScanButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 cancelScanButton.Click += delegate { if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync(); };
                 card.Controls.Add(cancelScanButton);
+                if (MotionEnabled())
+                {
+                    activity = new ProgressBar();
+                    activity.AccessibleName = "Disk scan in progress";
+                    activity.Style = ProgressBarStyle.Marquee;
+                    activity.MarqueeAnimationSpeed = 40;
+                    activity.SetBounds(Scale(18), Scale(102), card.Width - Scale(36), Scale(4));
+                    activity.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                    card.Controls.Add(activity);
+                }
             });
 
             DateTime cutoff = DateTime.Now.AddDays(-7);
@@ -96,11 +108,19 @@ namespace NexusPcCare
             };
             worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e)
             {
+                if (generation != chatGeneration || IsDisposed) return;
                 if (progressMessage != null && !progressMessage.IsDisposed) progressMessage.Text = "Scanned " + e.ProgressPercentage.ToString("N0") + " files…";
             };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
-                if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Enabled = false;
+                if (activity != null && !activity.IsDisposed) activity.Dispose();
+                if (diskWorker == worker) diskWorker = null;
+                if (generation != chatGeneration || IsDisposed) return;
+                if (cancelScanButton != null && !cancelScanButton.IsDisposed)
+                {
+                    cancelScanButton.Enabled = false;
+                    cancelScanButton.Visible = false;
+                }
                 if (progressMessage != null && !progressMessage.IsDisposed) progressMessage.Text = "Scan finished.";
                 if (e.Cancelled) { AddAssistantText("Scan cancelled. No files were changed."); return; }
                 if (e.Error != null) { AddAssistantText("The scan could not finish: " + e.Error.Message + ". No files were changed."); return; }

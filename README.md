@@ -1,10 +1,10 @@
-# Nexus PC Care 1.3.0
+# Nexus PC Care 1.4.0
 
 A portable Windows helper for disk review, cleanup suggestions, live system readings, startup management, common Windows settings, NVIDIA driver checks, and an optional animated desktop companion. The interface keeps everything in one rounded chat-style workspace.
 
 ## Start
 
-Open `Nexus PC Care v1.3.0.exe`. There is no installer, and it does not request administrator access. Windows 10/11 is supported.
+Open `Nexus PC Care v1.4.0.exe`. There is no installer, and it does not request administrator access. Windows 10/11 is supported.
 
 ## Disk review and cleanup
 
@@ -26,16 +26,22 @@ Suggestions use local age/size rules. The chat box routes common requests to loc
 
 ## Build from source
 
-Extract this source archive and run in PowerShell:
+From the repository root, run:
 
 ```powershell
-.\Build.ps1 -OutputName 'Nexus PC Care.exe'
+.\src\NexusPcCare\Build.ps1
 ```
 
 The build uses the Windows .NET Framework C# compiler, WinForms, WMI, and the included companion artwork. No NuGet package or network access is needed. The executable is unsigned, so SmartScreen may show an unknown-publisher warning.
 
 
-## New in 1.3
+## New in 1.4
+
+- Purple chat workspace with interactive system-health, hardware, storage, and performance quick checks.
+- Fixed the clipped Run scan action and made the welcome layout adapt to narrower and shorter windows.
+- Added welcome, message, and scan-progress motion that follows the Windows animation and high-contrast settings.
+
+## Previous updates (1.3)
 
 - Compact chat-first interface with a narrow three-destination sidebar.
 - Updated graphite and muted sage-green palette, tighter typography and reduced control sizing.
@@ -46,4 +52,4 @@ The build uses the Windows .NET Framework C# compiler, WinForms, WMI, and the in
 - System info and a saved text health report.
 - Fixed: window buttons off-screen, edge resizing, maximize covering the taskbar, clipped buttons, repeated chat bubbles.
 
-To build, double-click `src\NexusPcCare\Build.bat`. The app is created in `dist`.
+To build and launch, double-click `src\NexusPcCare\Build.bat`. The executable is created in `src\NexusPcCare\dist`.
