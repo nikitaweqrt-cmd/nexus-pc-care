@@ -7,15 +7,15 @@ namespace NexusPcCare
 {
     internal static class ChatPalette
     {
-        public static readonly Color Window = Color.FromArgb(33, 33, 33);
-        public static readonly Color Sidebar = Color.FromArgb(23, 23, 23);
-        public static readonly Color Surface = Color.FromArgb(42, 42, 42);
-        public static readonly Color Bubble = Color.FromArgb(48, 48, 48);
-        public static readonly Color Hover = Color.FromArgb(54, 54, 54);
-        public static readonly Color Border = Color.FromArgb(68, 68, 68);
-        public static readonly Color Text = Color.FromArgb(240, 240, 240);
-        public static readonly Color Muted = Color.FromArgb(169, 169, 169);
-        public static readonly Color Accent = Color.FromArgb(83, 171, 139);
+        public static readonly Color Window = Color.FromArgb(19, 21, 20);
+        public static readonly Color Sidebar = Color.FromArgb(15, 17, 16);
+        public static readonly Color Surface = Color.FromArgb(29, 32, 30);
+        public static readonly Color Bubble = Color.FromArgb(35, 38, 36);
+        public static readonly Color Hover = Color.FromArgb(43, 47, 44);
+        public static readonly Color Border = Color.FromArgb(55, 60, 56);
+        public static readonly Color Text = Color.FromArgb(235, 237, 233);
+        public static readonly Color Muted = Color.FromArgb(158, 164, 155);
+        public static readonly Color Accent = Color.FromArgb(157, 195, 132);
     }
 
     internal static class ShapeDrawing
