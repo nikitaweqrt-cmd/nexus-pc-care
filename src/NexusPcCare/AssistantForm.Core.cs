@@ -47,11 +47,11 @@ namespace NexusPcCare
             Text = "Nexus PC Care";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(1240, 820);
-            MinimumSize = new Size(1080, 700);
+            Size = new Size(1120, 740);
+            MinimumSize = new Size(900, 600);
             BackColor = ChatPalette.Window;
             ForeColor = ChatPalette.Text;
-            Font = new Font("Segoe UI", 9.5F);
+            Font = new Font("Segoe UI", 9F);
             DoubleBuffered = true;
 
             BuildWindow();
@@ -93,7 +93,7 @@ namespace NexusPcCare
             body.Padding = Padding.Empty;
             body.ColumnCount = 2;
             body.RowCount = 1;
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250F));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84F));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             Panel sidebar = BuildSidebar();
             TableLayoutPanel main = BuildMainPanel();
@@ -183,46 +183,67 @@ namespace NexusPcCare
             sidebar.BackColor = ChatPalette.Sidebar;
 
             Label logo = new Label();
-            logo.Text = "NEXUS";
-            logo.Font = new Font("Segoe UI Semibold", 16F, FontStyle.Bold);
-            logo.ForeColor = ChatPalette.Text;
-            logo.Location = new Point(Scale(20), Scale(18));
-            logo.Size = new Size(Scale(205), Scale(30));
+            logo.Text = "N";
+            logo.Font = new Font("Segoe UI Semibold", 19F, FontStyle.Bold);
+            logo.ForeColor = ChatPalette.Accent;
+            logo.TextAlign = ContentAlignment.MiddleCenter;
+            logo.Location = new Point(12, 12);
+            logo.Size = new Size(60, 42);
             sidebar.Controls.Add(logo);
-            Label subtitle = new Label();
-            subtitle.Text = "Your local PC assistant";
-            subtitle.Font = new Font("Segoe UI", 7.8F, FontStyle.Bold);
-            subtitle.ForeColor = ChatPalette.Muted;
-            subtitle.Location = new Point(Scale(22), Scale(49));
-            subtitle.Size = new Size(Scale(210), Scale(20));
-            sidebar.Controls.Add(subtitle);
 
-            RoundedButton newChat = SideButton("＋   New chat", Scale(83), true);
-            newChat.Click += delegate { ResetChat(); };
-            sidebar.Controls.Add(newChat);
+            Panel divider = new Panel();
+            divider.BackColor = ChatPalette.Border;
+            divider.Location = new Point(20, 66);
+            divider.Size = new Size(44, 1);
+            sidebar.Controls.Add(divider);
 
-            Label toolsLabel = new Label();
-            toolsLabel.Text = "Tools";
-            toolsLabel.Font = new Font("Segoe UI Semibold", 8F, FontStyle.Bold);
-            toolsLabel.ForeColor = ChatPalette.Muted;
-            toolsLabel.Location = new Point(Scale(22), Scale(145));
-            toolsLabel.Size = new Size(Scale(204), Scale(20));
-            sidebar.Controls.Add(toolsLabel);
+            ToolTip tips = new ToolTip();
+            AddNavButton(sidebar, tips, "▣", "Chat", 88, true, delegate { ResetChat(); });
+            AddNavButton(sidebar, tips, "▤", "Monitor", 150, false, delegate { ShowMonitor(); });
+            AddNavButton(sidebar, tips, "⚙", "Settings", 212, false, delegate { ShowWindowsTools(); });
 
-            AddSideTool(sidebar, "◫   Analyze disk", Scale(170), delegate { BeginSystemDriveAnalysis(); });
-            AddSideTool(sidebar, "◷   Review temporary files", Scale(214), delegate { BeginTempAnalysis(); });
-            AddSideTool(sidebar, "◉   PC monitor", Scale(258), delegate { ShowMonitor(); });
-            AddSideTool(sidebar, "▤   Startup apps", Scale(302), delegate { ShowStartup(); });
-            AddSideTool(sidebar, "◈   Windows settings", Scale(346), delegate { ShowWindowsTools(); });
-            AddSideTool(sidebar, "▦   Drivers", Scale(390), delegate { ShowDrivers(); });
-            AddSideTool(sidebar, "✦   Desktop companion", Scale(434), delegate { ShowCompanionCard(); });
+            Panel bottomDivider = new Panel();
+            bottomDivider.BackColor = ChatPalette.Border;
+            bottomDivider.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            bottomDivider.Location = new Point(20, sidebar.Height - 70);
+            bottomDivider.Size = new Size(44, 1);
+            sidebar.Controls.Add(bottomDivider);
 
-            AddSideTool(sidebar, "⧉   Find duplicates", Scale(478), delegate { BeginDuplicateScan(); });
-            AddSideTool(sidebar, "ⓘ   System info", Scale(522), delegate { ShowSystemInfo(); });
-            AddSideTool(sidebar, "▣   Save report", Scale(566), delegate { SaveHealthReport(); });
-            AddSideTool(sidebar, "▶   Work setup", Scale(610), delegate { ShowWorkSetup(); });
-            sidebar.AutoScroll = true;
+            RoundedButton profile = new RoundedButton();
+            profile.Text = "●";
+            profile.Font = new Font("Segoe UI Symbol", 15F);
+            profile.Size = new Size(52, 44);
+            profile.Location = new Point(16, 0);
+            profile.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            profile.Top = -58;
+            profile.FillColor = ChatPalette.Sidebar;
+            profile.BorderColor = Color.Transparent;
+            profile.CornerRadius = 12;
+            profile.Click += delegate { ShowSystemInfo(); };
+            sidebar.Controls.Add(profile);
+            sidebar.Resize += delegate
+            {
+                bottomDivider.Top = sidebar.ClientSize.Height - 70;
+                profile.Top = sidebar.ClientSize.Height - 58;
+            };
             return sidebar;
+        }
+
+        private void AddNavButton(Panel parent, ToolTip tips, string glyph, string label, int y, bool selected, EventHandler click)
+        {
+            RoundedButton button = new RoundedButton();
+            button.Text = glyph + Environment.NewLine + label;
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.Font = new Font("Segoe UI", 8F, FontStyle.Regular);
+            button.Size = new Size(64, 54);
+            button.Location = new Point(10, y);
+            button.FillColor = selected ? Color.FromArgb(39, 51, 43) : ChatPalette.Sidebar;
+            button.BorderColor = selected ? Color.FromArgb(74, 102, 75) : Color.Transparent;
+            button.CornerRadius = 11;
+            button.ForeColor = selected ? ChatPalette.Accent : ChatPalette.Muted;
+            button.Click += click;
+            tips.SetToolTip(button, label);
+            parent.Controls.Add(button);
         }
 
         private RoundedButton SideButton(string text, int y, bool primary)
@@ -256,11 +277,11 @@ namespace NexusPcCare
             main.Margin = Padding.Empty;
             main.ColumnCount = 1;
             main.RowCount = 5;
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(62)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(56)));
             main.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(48)));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(96)));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(25)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(40)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(78)));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, Scale(18)));
 
             Panel header = BuildHeader();
             viewport.Dock = DockStyle.Fill;
@@ -376,7 +397,7 @@ namespace NexusPcCare
             shell.BorderColor = Color.FromArgb(60, 60, 60);
             shell.CornerRadius = 20;
             shell.Location = new Point(Scale(24), Scale(7));
-            shell.Size = new Size(Width - Scale(320), Scale(70));
+            shell.Size = new Size(Width - Scale(150), Scale(56));
             shell.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             composer.Controls.Add(shell);
             composerText.BorderStyle = BorderStyle.None;
@@ -387,8 +408,8 @@ namespace NexusPcCare
             composerText.BackColor = ChatPalette.Bubble;
             composerText.ForeColor = ChatPalette.Text;
             composerText.Font = new Font("Segoe UI", 9.5F);
-            composerText.Location = new Point(Scale(18), Scale(16));
-            composerText.Size = new Size(shell.Width - Scale(94), Scale(40));
+            composerText.Location = new Point(Scale(16), Scale(12));
+            composerText.Size = new Size(shell.Width - Scale(82), Scale(32));
             composerText.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             composerText.KeyDown += delegate(object sender, KeyEventArgs e)
             {
