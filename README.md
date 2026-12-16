@@ -1,10 +1,10 @@
-# Nexus PC Care 1.2.0
+# Nexus PC Care 1.3.0
 
 A portable Windows helper for disk review, cleanup suggestions, live system readings, startup management, common Windows settings, NVIDIA driver checks, and an optional animated desktop companion. The interface keeps everything in one rounded chat-style workspace.
 
 ## Start
 
-Open `Nexus PC Care v1.2.0.exe`. There is no installer, and it does not request administrator access. Windows 10/11 is supported.
+Open `Nexus PC Care v1.3.0.exe`. There is no installer, and it does not request administrator access. Windows 10/11 is supported.
 
 ## Disk review and cleanup
 
@@ -35,7 +35,12 @@ Extract this source archive and run in PowerShell:
 The build uses the Windows .NET Framework C# compiler, WinForms, WMI, and the included companion artwork. No NuGet package or network access is needed. The executable is unsigned, so SmartScreen may show an unknown-publisher warning.
 
 
-## New in 1.2
+## New in 1.3
+
+- Compact chat-first interface with a narrow three-destination sidebar.
+- Updated graphite and muted sage-green palette, tighter typography and reduced control sizing.
+
+## Previous updates (1.2)
 
 - Find duplicates: reads file contents on this PC to compare them; never deletes.
 - System info and a saved text health report.
