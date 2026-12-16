@@ -240,6 +240,26 @@ namespace NexusPcCare
             return String.Join("\n", lines.ToArray());
         }
 
+        public static string BuildHardware()
+        {
+            List<string> lines = new List<string>();
+            string manufacturer = Query("Win32_ComputerSystem", "Manufacturer");
+            string model = Query("Win32_ComputerSystem", "Model");
+            lines.Add("PC model: " + manufacturer + " " + model);
+            lines.Add("Processor: " + Query("Win32_Processor", "Name"));
+            lines.Add("Processor cores: " + Query("Win32_Processor", "NumberOfCores"));
+            lines.Add("Graphics: " + Query("Win32_VideoController", "Name"));
+            double bytes;
+            if (Double.TryParse(Query("Win32_ComputerSystem", "TotalPhysicalMemory"), out bytes))
+                lines.Add("Installed memory: " + (bytes / 1073741824.0).ToString("F1") + " GB");
+            else
+                lines.Add("Installed memory: not reported");
+            lines.Add("Motherboard: " + Query("Win32_BaseBoard", "Manufacturer") + " " + Query("Win32_BaseBoard", "Product"));
+            lines.Add("BIOS version: " + Query("Win32_BIOS", "SMBIOSBIOSVersion"));
+            lines.Add("Windows: " + Query("Win32_OperatingSystem", "Caption"));
+            return String.Join("\n", lines.ToArray());
+        }
+
         private static string Query(string table, string field)
         {
             try

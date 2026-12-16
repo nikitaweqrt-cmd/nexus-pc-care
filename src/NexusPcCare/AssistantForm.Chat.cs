@@ -616,6 +616,15 @@ namespace NexusPcCare
             if (value.StartsWith("graphics driver")) return "drivers";
             if (value.StartsWith("meet niko")) return "niko";
             if (value.StartsWith("startup apps")) return "startup";
+            if (value.StartsWith("virustotal")) return "info";
+            if (value.StartsWith("no existing virustotal")) return "info";
+            if (value.StartsWith("storage analyzer")) return "storage";
+            if (value.StartsWith("smart startup")) return "startup";
+            if (value.StartsWith("background process")) return "performance";
+            if (value.StartsWith("pc health")) return "stats";
+            if (value.StartsWith("hardware dashboard")) return "gpu";
+            if (value.StartsWith("file integrity")) return "report";
+            if (value.StartsWith("local activity")) return "history";
             return "info";
         }
 
@@ -644,14 +653,36 @@ namespace NexusPcCare
             entry.LeftInset = leftInset;
             entry.SpacingAfter = spacingAfter;
             entry.MaximumWidth = maximumWidth;
+            entry.Fade = FadeSnapshot.Create(control);
             messages.Add(entry);
             messageCanvas.Controls.Add(control);
             ReflowMessages();
+            if (entry.Fade != null)
+            {
+                entry.Fade.Bounds = control.Bounds;
+                messageCanvas.Controls.Add(entry.Fade);
+                entry.Fade.BringToFront();
+            }
             PlayMotion(control, 220, delegate(double progress)
             {
                 entry.Offset = (int)Math.Round(Scale(7) * (1.0 - progress));
                 control.Top = entry.BaseTop + entry.Offset;
+                if (entry.Fade != null && !entry.Fade.IsDisposed) entry.Fade.Bounds = control.Bounds;
             });
+            if (entry.Fade != null)
+            {
+                FadeSnapshot fade = entry.Fade;
+                UiAnimation.Run(fade, UiAnimation.MessageDuration, delegate(double progress)
+                {
+                    if (!fade.IsDisposed) fade.Alpha = 1.0 - progress;
+                }, delegate
+                {
+                    if (fade.IsDisposed) return;
+                    if (fade.Parent != null) fade.Parent.Controls.Remove(fade);
+                    fade.Dispose();
+                    entry.Fade = null;
+                });
+            }
         }
 
         private RoundedButton AddCardButton(RoundedPanel parent, string text, int x, int y, int width, EventHandler click, bool primary, bool enabled = true)
@@ -678,6 +709,13 @@ namespace NexusPcCare
                 case "Check PC usage": button.IconGlyph = "stats"; break;
                 case "Review startup apps": button.IconGlyph = "startup"; break;
                 case "Work setup": button.IconGlyph = "work"; break;
+                case "Configure API key": button.IconGlyph = "settings"; break;
+                case "Choose file and check": button.IconGlyph = "search"; break;
+                case "Upload this file": button.IconGlyph = "scan"; break;
+                case "Open VirusTotal": button.IconGlyph = "info"; break;
+                case "Open full report": button.IconGlyph = "report"; break;
+                case "Compare": button.IconGlyph = "success"; break;
+                case "Manage startup apps": button.IconGlyph = "startup"; break;
             }
             button.Size = new Size(width, Scale(29));
             button.Location = new Point(x, y);

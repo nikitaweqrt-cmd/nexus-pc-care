@@ -1,6 +1,25 @@
-# Clean 1.6.0 testing
+# Clean 1.7.0 testing
 
-This report records checks actually performed on the current 1.6.0 build. System-changing and destructive actions were not run against this PC.
+This section records verification performed on the 1.7.0 source and generated executable. It is not a full regression run.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Legacy compiler build | PASS | `Build.ps1` completed with the installed .NET Framework `csc.exe` and generated `src\NexusPcCare\dist\Clean v1.7.0.exe`. |
+| Application startup and graceful close | PASS | Launched the 1.7.0 executable, confirmed its `Clean` main window remained running, then closed it through the window-close request. |
+| Executable version metadata | PASS | Product and file versions both report `1.7.0.0`. |
+| SHA-256 calculation | PASS | Reflected the local hashing method over a temporary non-sensitive test file and matched its result to Windows `Get-FileHash`. |
+| VirusTotal response parsing | PASS | Parsed a synthetic local JSON fixture and verified SHA-256, malicious/suspicious counts, and engine result. No API request was made. |
+| DPAPI credential round-trip | PASS | Saved, decrypted, compared, and removed a temporary dummy key with current-user DPAPI. An existing saved key would have been left untouched. |
+| Process analyzer | PASS | Local process sampling returned six ranked process readings. |
+| Startup analyzer | PASS | Read-only startup inspection enumerated 19 entries; no startup settings were changed. |
+| VirusTotal live lookup | NOT RUN | No live request was made; this requires a configured key and sends the selected file hash to VirusTotal after explicit confirmation. |
+| VirusTotal file upload and remote polling | NOT RUN | No file was uploaded. Upload requires explicit confirmation and may make the submitted file available through VirusTotal's dataset. |
+| UI interaction, animation, resizing, DPI, and full feature regression | NOT RUN | No automated interactive regression suite was available in this run. The prior 1.6.0 interaction checks below are historical and do not verify 1.7.0. |
+| System-changing or destructive operations | NOT RUN | No cleanup, registry change, Windows appearance/power-plan change, Work Setup mutation, or file deletion was performed. |
+
+## Historical 1.6.0 baseline
+
+The following checks were performed on the 1.6.0 build only. They are retained as historical evidence and are not claims about the 1.7.0 build. System-changing and destructive actions were not run against this PC.
 
 | # | Check | Result | Evidence |
 |---|---|---|---|

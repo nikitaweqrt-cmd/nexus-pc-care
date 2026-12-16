@@ -35,6 +35,8 @@ namespace NexusPcCare
         private readonly List<ConversationSession> conversations = new List<ConversationSession>();
         private ConversationSession currentConversation;
         private bool sidebarCollapsed;
+        private bool sidebarAnimating;
+        private int sidebarAnimationVersion;
         private RoundedButton chatNavigation;
         private RoundedButton monitorNavigation;
         private RoundedButton settingsNavigation;
@@ -102,6 +104,7 @@ namespace NexusPcCare
             FormClosed += delegate
             {
                 chatGeneration++;
+                CancelAdvancedWork();
                 if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync();
                 if (companion != null && !companion.IsDisposed) companion.Close();
                 for (int i = 0; i < conversations.Count; i++)
@@ -385,14 +388,14 @@ namespace NexusPcCare
             });
             nikoNavigation = AddNavButton(sidebar, tips, "niko", "Niko", 0, delegate { ShowCompanionCard(); });
             localStatus = new Label();
-            localStatus.Text = "LOCAL ONLY · V1.6.0";
+            localStatus.Text = "LOCAL ONLY · V1.7.0";
             localStatus.ForeColor = ChatPalette.Quiet;
             localStatus.Font = UiTypography.CaptionFont;
             localStatus.Location = new Point(Scale(14), 0);
             localStatus.Size = new Size(Scale(212), Scale(22));
             localStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom | AnchorStyles.Right;
             sidebar.Controls.Add(localStatus);
-            sidebar.Resize += delegate { LayoutSidebar(); };
+            sidebar.Resize += delegate { if (!sidebarAnimating) LayoutSidebar(); };
             SetNavigation("chat");
             LayoutSidebar();
             return sidebar;
@@ -400,13 +403,32 @@ namespace NexusPcCare
 
         private void ToggleSidebar()
         {
+            int startWidth = bodyLayout == null ? 0 : (int)bodyLayout.ColumnStyles[0].Width;
             sidebarCollapsed = !sidebarCollapsed;
-            UpdateSidebarChrome();
+            int targetWidth = Scale(sidebarCollapsed ? CollapsedSidebarWidth : ExpandedSidebarWidth);
+            int version = ++sidebarAnimationVersion;
+            sidebarAnimating = true;
+            UiAnimation.Run(this, UiAnimation.SidebarDuration, delegate(double progress)
+            {
+                if (version != sidebarAnimationVersion || bodyLayout == null || IsDisposed) return;
+                int width = (int)Math.Round(startWidth + (targetWidth - startWidth) * progress);
+                bodyLayout.ColumnStyles[0].Width = width;
+                if (headerBrandArea != null) headerBrandArea.Width = width;
+                if (sidebarToggleButton != null) sidebarToggleButton.Left = width + Scale(8);
+                if (headerTitle != null) headerTitle.Left = width + Scale(50);
+            }, delegate
+            {
+                if (version != sidebarAnimationVersion || IsDisposed) return;
+                sidebarAnimating = false;
+                UpdateSidebarChrome();
+            });
         }
 
         private void UpdateSidebarChrome()
         {
             if (bodyLayout == null || sidebarPanel == null) return;
+            sidebarAnimationVersion++;
+            sidebarAnimating = false;
             int width = Scale(sidebarCollapsed ? CollapsedSidebarWidth : ExpandedSidebarWidth);
             bodyLayout.ColumnStyles[0].Width = width;
             if (headerBrandArea != null) headerBrandArea.Width = width;
@@ -452,7 +474,7 @@ namespace NexusPcCare
             }
             if (localStatus != null)
             {
-                localStatus.Text = sidebarCollapsed ? "1.6" : "LOCAL ONLY · V1.6.0";
+                localStatus.Text = sidebarCollapsed ? "1.7" : "LOCAL ONLY · V1.7.0";
                 localStatus.TextAlign = sidebarCollapsed ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
                 localStatus.Left = Scale(12);
                 localStatus.Top = height - Scale(30);
@@ -550,6 +572,7 @@ namespace NexusPcCare
                 if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Visible = false;
             }
             SaveCurrentConversation();
+            CancelAdvancedWork();
             chatGeneration++;
             viewport.Controls.Remove(messageCanvas);
             currentConversation = session;
@@ -905,6 +928,7 @@ namespace NexusPcCare
                 if (cancelScanButton != null && !cancelScanButton.IsDisposed) cancelScanButton.Visible = false;
             }
             SaveCurrentConversation();
+            CancelAdvancedWork();
             chatGeneration++;
             progressMessage = null;
             cancelScanButton = null;
@@ -950,7 +974,15 @@ namespace NexusPcCare
             }
             suppressEcho = true;
             string request = text.ToLowerInvariant();
-            if (request.Contains("duplicate")) BeginDuplicateScan();
+            if (request.Contains("virustotal") || request.Contains("virus total")) ShowVirusTotalScanner();
+            else if (request.Contains("file integrity") || request.Contains("sha-256") || request.Contains("sha256")) ShowFileIntegrityChecker();
+            else if (request.Contains("activity history") || request.Contains("recent activity")) ShowActivityHistory();
+            else if (request.Contains("smart startup") || request.Contains("startup analysis") || request.Contains("startup analyzer")) ShowStartupAnalyzer();
+            else if (request.Contains("background process") || request.Contains("process analyzer") || request.Contains("top processes")) ShowProcessAnalyzer();
+            else if (request.Contains("health summary") || request.Contains("pc health")) ShowHealthSummary();
+            else if (request.Contains("hardware dashboard") || request.Contains("hardware overview")) ShowHardwareDashboard();
+            else if (request.Contains("storage analyzer") || request.Contains("storage analysis")) ShowStorageAnalyzer();
+            else if (request.Contains("duplicate")) BeginDuplicateScan();
             else if (request.Contains("system info") || request.Contains("specs")) ShowSystemInfo();
             else if (request.Contains("report")) SaveHealthReport();
             else if ((request.Contains("temp") || request.Contains("temporary")) && !request.Contains("folder")) BeginTempAnalysis(false);
@@ -964,7 +996,7 @@ namespace NexusPcCare
             else if (request.Contains("work setup") || request.Contains("work mode") || request.Contains("focus mode")) ShowWorkSetup();
             else if (request.Contains("pet") || request.Contains("niko") || request.Contains("companion")) ShowCompanionCard();
             else if (request.Contains("what can i clean") || request.Contains("suggest")) BeginFolderAnalysis(false);
-            else AddAssistantText("I can analyze a folder you choose, review temporary files, show CPU/memory use, manage startup items and Windows appearance, check graphics drivers, or put Niko on your desktop, find duplicates, show system info, save a report, or turn on Work setup. Try a tool on the left or ask for one here.");
+            else AddAssistantText("Try VirusTotal file check, file integrity, storage analyzer, smart startup analysis, background process analyzer, PC health summary, hardware dashboard, activity history, disk review, duplicate finder, system info, driver check, Windows settings, Work Setup, or Niko. These tools use local Windows data; VirusTotal requests are explicit and shown before they leave this PC.");
             suppressEcho = false;
         }
 
@@ -1011,6 +1043,7 @@ namespace NexusPcCare
                     : columnLeft + (entry.Centered ? Math.Max(Scale(24), (columnWidth - cardWidth) / 2) : entry.LeftInset);
                 entry.BaseTop = y;
                 entry.Control.Top = y + entry.Offset;
+                if (entry.Fade != null && !entry.Fade.IsDisposed) entry.Fade.Bounds = entry.Control.Bounds;
                 y += entry.Control.Height + entry.SpacingAfter;
             }
             messageCanvas.Width = width;
@@ -1034,37 +1067,11 @@ namespace NexusPcCare
             return (int)(px * this.DeviceDpi / 96.0);
         }
 
-        private static bool MotionEnabled()
-        {
-            bool enabled;
-            return !SystemInformation.HighContrast && SystemParametersInfo(0x1042, 0, out enabled, 0) && enabled;
-        }
-
         private static void PlayMotion(Control owner, int duration, Action<double> frame)
         {
-            if (owner == null || owner.IsDisposed || !MotionEnabled()) return;
-            Timer timer = new Timer();
-            timer.Interval = 16;
-            System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
-            EventHandler dispose = null;
-            dispose = delegate
-            {
-                owner.Disposed -= dispose;
-                timer.Stop();
-                timer.Dispose();
-            };
-            owner.Disposed += dispose;
-            timer.Tick += delegate
-            {
-                double fraction = Math.Min(1.0, elapsed.Elapsed.TotalMilliseconds / duration);
-                frame(1.0 - Math.Pow(1.0 - fraction, 3));
-                if (fraction >= 1.0) dispose(owner, EventArgs.Empty);
-            };
-            frame(0);
-            timer.Start();
+            UiAnimation.Run(owner, duration, frame, null);
         }
 
-        [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint param, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
         [StructLayout(LayoutKind.Sequential)] private struct WindowRect { public int Left; public int Top; public int Right; public int Bottom; }
         [DllImport("user32.dll")] private static extern bool ReleaseCapture();
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -1091,7 +1098,7 @@ namespace NexusPcCare
             }
         }
 
-        private sealed class MessageEntry { public Control Control; public bool IsUser; public bool Centered; public bool FillColumn; public int LeftInset; public int SpacingAfter; public int MaximumWidth; public int BaseTop; public int Offset; }
+        private sealed class MessageEntry { public Control Control; public FadeSnapshot Fade; public bool IsUser; public bool Centered; public bool FillColumn; public int LeftInset; public int SpacingAfter; public int MaximumWidth; public int BaseTop; public int Offset; }
         private sealed class ScanOutcome { public string Root; public FileScanResult Large; public FileScanResult Temp; public RecycleBinInfo Recycle; public DateTime Cutoff; }
     }
 }

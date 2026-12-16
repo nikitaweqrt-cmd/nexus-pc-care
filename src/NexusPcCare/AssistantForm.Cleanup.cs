@@ -74,7 +74,7 @@ namespace NexusPcCare
                 cancelScanButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 cancelScanButton.Click += delegate { if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync(); };
                 card.Controls.Add(cancelScanButton);
-                if (MotionEnabled())
+                if (UiAnimation.IsEnabled())
                 {
                     activity = new ProgressBar();
                     activity.AccessibleName = "Disk scan in progress";

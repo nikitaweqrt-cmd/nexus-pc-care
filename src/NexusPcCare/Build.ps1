@@ -1,4 +1,4 @@
-﻿param([string]$OutputName = 'Clean v1.6.0.exe')
+﻿param([string]$OutputName = 'Clean v1.7.0.exe')
 $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outputDir = Join-Path $projectDir 'dist'
@@ -21,7 +21,8 @@ $arguments = @(
     ('/win32manifest:' + $manifest), ('/out:' + $target),
     '/reference:System.dll', '/reference:System.Core.dll',
     '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
-    '/reference:System.Xml.dll', '/reference:System.Management.dll'
+    '/reference:System.Xml.dll', '/reference:System.Management.dll',
+    '/reference:System.Security.dll', '/reference:System.Web.Extensions.dll'
 ) + $sources
 
 & $compiler @arguments

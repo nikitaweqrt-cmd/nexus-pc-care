@@ -91,7 +91,16 @@ namespace NexusPcCare
             monitor.MonitoringError += OnMonitoringError;
 
             animTimer.Interval = 80;
-            animTimer.Tick += delegate { animTick++; Invalidate(); };
+            animTimer.Tick += delegate
+            {
+                if (!Visible || WindowState == FormWindowState.Minimized)
+                {
+                    animTimer.Stop();
+                    return;
+                }
+                animTick++;
+                Invalidate();
+            };
             resultTimer.Interval = 7000;
             resultTimer.Tick += delegate
             {
@@ -104,7 +113,9 @@ namespace NexusPcCare
                 }
             };
 
-            Shown       += delegate { monitor.Start(); animTimer.Start(); };
+            Shown       += delegate { monitor.Start(); UpdateAnimationTimer(); };
+            VisibleChanged += delegate { UpdateAnimationTimer(); };
+            Resize      += delegate { UpdateAnimationTimer(); };
             FormClosed  += delegate { monitor.Stop(); monitor.Dispose(); animTimer.Stop(); animTimer.Dispose(); resultTimer.Stop(); resultTimer.Dispose(); };
 
             DragEnter   += OnDragEnter;
@@ -116,7 +127,26 @@ namespace NexusPcCare
         public NikoState NikoState
         {
             get { return state; }
-            set { state = value; Invalidate(); }
+            set { SetState(value); }
+        }
+
+        private void SetState(NikoState value)
+        {
+            state = value;
+            UpdateAnimationTimer();
+            Invalidate();
+        }
+
+        private void UpdateAnimationTimer()
+        {
+            if (animTimer == null || IsDisposed || Disposing) return;
+            bool animate = UiAnimation.IsEnabled() && Visible && WindowState != FormWindowState.Minimized
+                && (state == NikoState.Scanning || state == NikoState.Sleeping);
+            if (animate)
+            {
+                if (!animTimer.Enabled) animTimer.Start();
+            }
+            else if (animTimer.Enabled) animTimer.Stop();
         }
 
         public void ShowAlert(string text, NikoAlertKind kind)
@@ -129,7 +159,7 @@ namespace NexusPcCare
             showBubble = true;
             dropResult = null;
             resultTimer.Stop();
-            state      = NikoState.Worried;
+            SetState(NikoState.Worried);
             compact = false;
             ResizeForBubble(true);
             Invalidate();
@@ -158,7 +188,7 @@ namespace NexusPcCare
                 {
                     if (IsDisposed) return;
                     showBubble = false;
-                    state = NikoState.Calm;
+                    SetState(NikoState.Calm);
                     dropResult = "Niko monitor unavailable: " + e.Message;
                     ResizeForBubble(true);
                     resultTimer.Stop();
@@ -374,7 +404,7 @@ namespace NexusPcCare
             {
                 case NikoBubbleAction.ShowMe:
                     showBubble = false;
-                    state      = NikoState.Calm;
+                    SetState(NikoState.Calm);
                     ResizeForBubble(false);
                     Invalidate();
                     EventHandler<NikoNavigateEventArgs> nav = NavigateRequested;
@@ -383,7 +413,7 @@ namespace NexusPcCare
 
                 case NikoBubbleAction.Later:
                     showBubble = false;
-                    state      = NikoState.Calm;
+                    SetState(NikoState.Calm);
                     // snooze 30 minutes
                     if (bubbleKind == NikoAlertKind.Disk)
                         bubbleSnoozedUntil_Disk   = DateTime.UtcNow.AddMinutes(30);
@@ -395,7 +425,7 @@ namespace NexusPcCare
 
                 case NikoBubbleAction.Stop:
                     showBubble = false;
-                    state      = NikoState.Calm;
+                    SetState(NikoState.Calm);
                     if (bubbleKind == NikoAlertKind.Disk)
                         bubbleMuted_Disk   = true;
                     else
@@ -475,7 +505,7 @@ namespace NexusPcCare
             string[] paths = (string[])e.Data.GetData(DataFormats.FileDrop);
             if (paths == null || paths.Length == 0) return;
 
-            state = NikoState.Scanning;
+            SetState(NikoState.Scanning);
             Invalidate();
 
             // compute sizes on a background thread to keep UI alive
@@ -531,7 +561,7 @@ namespace NexusPcCare
                     if (IsDisposed) return;
                     showBubble = false;
                     dropResult = text;
-                    state = nextState;
+                    SetState(nextState);
                     ResizeForBubble(true);
                     resultTimer.Stop();
                     resultTimer.Start();

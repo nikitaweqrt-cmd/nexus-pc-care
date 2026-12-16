@@ -817,8 +817,9 @@ namespace NexusPcCare
         private string icon = "";
         private Color iconBackground = ChatPalette.Surface;
         private Color iconForeground = ChatPalette.Accent;
-        private bool hovering;
         private bool pressed;
+        private double hoverProgress;
+        private int hoverAnimationVersion;
 
         public QuickCheckCard()
         {
@@ -836,8 +837,20 @@ namespace NexusPcCare
         public Color IconBackground { get { return iconBackground; } set { iconBackground = value; Invalidate(); } }
         public Color IconForeground { get { return iconForeground; } set { iconForeground = value; Invalidate(); } }
 
-        protected override void OnMouseEnter(EventArgs e) { hovering = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovering = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { AnimateHover(1.0); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { AnimateHover(0.0); base.OnMouseLeave(e); }
+
+        private void AnimateHover(double target)
+        {
+            int version = ++hoverAnimationVersion;
+            double start = hoverProgress;
+            UiAnimation.Run(this, UiAnimation.HoverDuration, delegate(double progress)
+            {
+                if (version != hoverAnimationVersion || IsDisposed) return;
+                hoverProgress = start + (target - start) * progress;
+                Invalidate();
+            }, null);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -892,7 +905,7 @@ namespace NexusPcCare
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.None;
             Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color fill = pressed ? ChatPalette.Surface : hovering ? ChatPalette.Hover : ChatPalette.Surface;
+            Color fill = pressed ? ChatPalette.Surface : UiAnimation.Blend(ChatPalette.Surface, ChatPalette.Hover, hoverProgress);
             Color border = ChatPalette.Border;
             using (SolidBrush background = new SolidBrush(fill))
             using (Pen outline = new Pen(border, Math.Max(1F, Scale(1))))
@@ -962,10 +975,11 @@ namespace NexusPcCare
         }
     }
 
-    internal sealed class RoundedButton : Control
+    internal sealed class RoundedButton : Control, IButtonControl
     {
-        private bool hovering;
         private bool pressed;
+        private double hoverProgress;
+        private int hoverAnimationVersion;
         private int radius = 1;
         private Color borderColor = Color.Transparent;
         private Color fillColor;
@@ -974,6 +988,7 @@ namespace NexusPcCare
         private bool useCyan;
         private string iconGlyph = "";
         private bool iconAboveText;
+        private DialogResult dialogResult;
         public Color FillColor { get { return fillColor; } set { fillColor = value; Invalidate(); } }
         public Color AccentColor { get { return accentColor; } set { accentColor = value; Invalidate(); } }
         public bool Primary { get { return primary; } set { primary = value; Invalidate(); } }
@@ -982,6 +997,14 @@ namespace NexusPcCare
         public int CornerRadius { get { return radius; } set { radius = Math.Max(2, value); Invalidate(); } }
         public string IconGlyph { get { return iconGlyph; } set { iconGlyph = value ?? ""; Invalidate(); } }
         public bool IconAboveText { get { return iconAboveText; } set { iconAboveText = value; Invalidate(); } }
+        public DialogResult DialogResult { get { return dialogResult; } set { dialogResult = value; } }
+
+        public void NotifyDefault(bool value) { }
+
+        public void PerformClick()
+        {
+            if (Enabled && CanSelect) OnClick(EventArgs.Empty);
+        }
 
         public RoundedButton()
         {
@@ -999,8 +1022,20 @@ namespace NexusPcCare
             Cursor = Cursors.Hand;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hovering = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovering = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { AnimateHover(1.0); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { AnimateHover(0.0); base.OnMouseLeave(e); }
+
+        private void AnimateHover(double target)
+        {
+            int version = ++hoverAnimationVersion;
+            double start = hoverProgress;
+            UiAnimation.Run(this, UiAnimation.HoverDuration, delegate(double progress)
+            {
+                if (version != hoverAnimationVersion || IsDisposed) return;
+                hoverProgress = start + (target - start) * progress;
+                Invalidate();
+            }, null);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -1051,6 +1086,13 @@ namespace NexusPcCare
             Invalidate();
         }
 
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            Form form = FindForm();
+            if (form != null && dialogResult != DialogResult.None) form.DialogResult = dialogResult;
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             Color background = Parent == null ? ChatPalette.Window : Parent.BackColor;
@@ -1068,7 +1110,8 @@ namespace NexusPcCare
             Color pressFill = ChatPalette.PrimaryPressed;
             Color accent = ChatPalette.Accent;
             Color fill = Primary ? resting : FillColor;
-            if (hovering) fill = Primary ? hoverFill : ChatPalette.Hover;
+            Color hoverTarget = Primary ? hoverFill : ChatPalette.Hover;
+            if (hoverProgress > 0) fill = UiAnimation.Blend(fill, hoverTarget, hoverProgress);
             if (pressed) fill = Primary ? pressFill : ChatPalette.Surface;
             if (!Enabled) fill = Color.FromArgb(42, 42, 42);
             using (GraphicsPath path = ShapeDrawing.RoundedRectangle(bounds, Scale(radius)))
