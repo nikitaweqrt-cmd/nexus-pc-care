@@ -11,6 +11,152 @@ namespace NexusPcCare
 {
     internal sealed partial class AssistantForm
     {
+        private void ShowWorkSetup()
+        {
+            AddUserText("Work setup");
+            AddAssistantCard("Work setup", "One click puts your PC in focus mode. Turn it off when you're done and everything goes back to how it was.", Scale(400), delegate(RoundedPanel card)
+            {
+                workDotLabel = new Label();
+                workDotLabel.Text = "●";
+                workDotLabel.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+                workDotLabel.ForeColor = ChatPalette.Muted;
+                workDotLabel.BackColor = Color.Transparent;
+                workDotLabel.Location = new Point(card.Width - Scale(132), Scale(16));
+                workDotLabel.Size = new Size(Scale(16), Scale(22));
+                workDotLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                card.Controls.Add(workDotLabel);
+
+                workStatusLabel = new Label();
+                workStatusLabel.Text = "Status: OFF";
+                workStatusLabel.ForeColor = ChatPalette.Text;
+                workStatusLabel.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
+                workStatusLabel.BackColor = Color.Transparent;
+                workStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
+                workStatusLabel.Location = new Point(card.Width - Scale(116), Scale(16));
+                workStatusLabel.Size = new Size(Scale(96), Scale(22));
+                workStatusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                card.Controls.Add(workStatusLabel);
+
+                workToggleButton = new RoundedButton();
+                workToggleButton.Text = "Turn on work mode";
+                workToggleButton.Size = new Size(Scale(210), Scale(36));
+                workToggleButton.Location = new Point(Scale(18), Scale(96));
+                workToggleButton.Primary = true;
+                workToggleButton.UseCyan = true;
+                workToggleButton.CornerRadius = 14;
+                workToggleButton.Click += delegate { ToggleWorkSetup(); };
+                card.Controls.Add(workToggleButton);
+
+                Label changes = new Label();
+                changes.Text = "What it changes:";
+                changes.ForeColor = ChatPalette.Text;
+                changes.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
+                changes.BackColor = Color.Transparent;
+                changes.Location = new Point(Scale(18), Scale(148));
+                changes.Size = new Size(Scale(280), Scale(20));
+                card.Controls.Add(changes);
+
+                AddWorkLine(card, "Power: High performance", Scale(174));
+                AddWorkLine(card, "Display: Screen won't sleep", Scale(198));
+                AddWorkLine(card, "Background apps: lower priority", Scale(222));
+                AddWorkLine(card, "Notification sounds: off", Scale(246));
+
+                workHintLabel = new Label();
+                workHintLabel.Text = "Nothing is changed until you press the button.";
+                workHintLabel.ForeColor = ChatPalette.Muted;
+                workHintLabel.Font = new Font("Segoe UI", 8.4F);
+                workHintLabel.BackColor = Color.Transparent;
+                workHintLabel.Location = new Point(Scale(18), Scale(278));
+                workHintLabel.Size = new Size(card.Width - Scale(36), Scale(20));
+                card.Controls.Add(workHintLabel);
+
+                workTimeLabel = new Label();
+                workTimeLabel.Text = "";
+                workTimeLabel.ForeColor = ChatPalette.Text;
+                workTimeLabel.Font = new Font("Segoe UI", 8.6F);
+                workTimeLabel.BackColor = Color.Transparent;
+                workTimeLabel.Location = new Point(Scale(18), Scale(278));
+                workTimeLabel.Size = new Size(card.Width - Scale(36), Scale(20));
+                workTimeLabel.Visible = false;
+                card.Controls.Add(workTimeLabel);
+
+                Label focusNote = new Label();
+                focusNote.Text = "Focus Assist stays in your hands. Turn it on from Windows notifications if you also want banners hidden.";
+                focusNote.ForeColor = ChatPalette.Muted;
+                focusNote.Font = new Font("Segoe UI", 8F);
+                focusNote.BackColor = Color.Transparent;
+                focusNote.Location = new Point(Scale(18), Scale(310));
+                focusNote.Size = new Size(card.Width - Scale(36), Scale(36));
+                card.Controls.Add(focusNote);
+                UpdateWorkCard();
+            });
+        }
+
+        private void AddWorkLine(RoundedPanel card, string text, int y)
+        {
+            Label line = new Label();
+            line.Text = "✓  " + text;
+            line.ForeColor = Theme.Good;
+            line.Font = new Font("Segoe UI", 8.8F);
+            line.BackColor = Color.Transparent;
+            line.Location = new Point(Scale(18), y);
+            line.Size = new Size(card.Width - Scale(36), Scale(22));
+            card.Controls.Add(line);
+        }
+
+        private void ToggleWorkSetup()
+        {
+            if (workBusy) return;
+            workBusy = true;
+            if (workToggleButton != null && !workToggleButton.IsDisposed) workToggleButton.Enabled = false;
+            bool turnOn = !workSetup.IsOn;
+            if (!turnOn) workSetup.EndKeepAwake();
+            BackgroundWorker worker = new BackgroundWorker();
+            worker.DoWork += delegate(object sender, DoWorkEventArgs e)
+            {
+                e.Result = turnOn ? workSetup.ApplyOn() : workSetup.ApplyOff();
+            };
+            worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+            {
+                workBusy = false;
+                if (IsDisposed) return;
+                if (e.Error != null)
+                {
+                    if (turnOn) workSetup.EndKeepAwake();
+                    AddAssistantText("Work mode could not be changed: " + e.Error.Message);
+                }
+                else
+                {
+                    if (turnOn && workSetup.IsOn) workSetup.BeginKeepAwake();
+                    string message = e.Result as string;
+                    if (!String.IsNullOrEmpty(message)) AddAssistantText(message);
+                    else if (workSetup.IsOn) AddAssistantText("Work mode is on. Your PC stays awake and background apps run at a lower priority.");
+                    else AddAssistantText("Work mode is off. Previous power, display, sound, and app priorities are restored.");
+                }
+                UpdateWorkCard();
+            };
+            worker.RunWorkerAsync();
+        }
+
+        private void UpdateWorkCard()
+        {
+            if (workToggleButton == null || workToggleButton.IsDisposed) return;
+            bool on = workSetup.IsOn;
+            workToggleButton.Enabled = !workBusy;
+            workToggleButton.Text = on ? "Turn off work mode" : "Turn on work mode";
+            if (workStatusLabel != null && !workStatusLabel.IsDisposed)
+                workStatusLabel.Text = on ? "Status: ON" : "Status: OFF";
+            if (workDotLabel != null && !workDotLabel.IsDisposed)
+                workDotLabel.ForeColor = on ? Theme.Good : ChatPalette.Muted;
+            if (workTimeLabel != null && !workTimeLabel.IsDisposed)
+            {
+                workTimeLabel.Visible = on;
+                workTimeLabel.Text = on ? "Turned on at: " + workSetup.TurnedOnAt.ToString("HH:mm") : "";
+            }
+            if (workHintLabel != null && !workHintLabel.IsDisposed)
+                workHintLabel.Visible = !on;
+        }
+
         private void ShowMonitor()
         {
             AddUserText("Show my PC usage");

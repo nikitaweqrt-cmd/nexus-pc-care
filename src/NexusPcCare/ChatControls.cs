@@ -107,9 +107,11 @@ namespace NexusPcCare
         private Color fillColor;
         private Color accentColor;
         private bool primary;
+        private bool useCyan;
         public Color FillColor { get { return fillColor; } set { fillColor = value; Invalidate(); } }
         public Color AccentColor { get { return accentColor; } set { accentColor = value; Invalidate(); } }
         public bool Primary { get { return primary; } set { primary = value; Invalidate(); } }
+        public bool UseCyan { get { return useCyan; } set { useCyan = value; Invalidate(); } }
         public Color BorderColor { get { return borderColor; } set { borderColor = value; Invalidate(); } }
         public int CornerRadius { get { return radius; } set { radius = Math.Max(2, value); Invalidate(); } }
 
@@ -192,15 +194,19 @@ namespace NexusPcCare
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color fill = Primary ? Color.FromArgb(41, 91, 72) : FillColor;
-            if (hovering) fill = Primary ? Color.FromArgb(52, 111, 88) : ChatPalette.Hover;
-            if (pressed) fill = Primary ? Color.FromArgb(34, 77, 61) : ChatPalette.Surface;
+            Color resting = useCyan ? Color.FromArgb(17, 72, 82) : Color.FromArgb(41, 91, 72);
+            Color hoverFill = useCyan ? Color.FromArgb(22, 96, 108) : Color.FromArgb(52, 111, 88);
+            Color pressFill = useCyan ? Color.FromArgb(14, 58, 66) : Color.FromArgb(34, 77, 61);
+            Color accent = useCyan ? Theme.Cyan : AccentColor;
+            Color fill = Primary ? resting : FillColor;
+            if (hovering) fill = Primary ? hoverFill : ChatPalette.Hover;
+            if (pressed) fill = Primary ? pressFill : ChatPalette.Surface;
             if (!Enabled) fill = Color.FromArgb(39, 39, 39);
             using (GraphicsPath path = ShapeDrawing.RoundedRectangle(bounds, radius))
             using (SolidBrush brush = new SolidBrush(fill))
             {
                 e.Graphics.FillPath(brush, path);
-                if (Primary) using (Pen pen = new Pen(Color.FromArgb(100, AccentColor), 1F)) e.Graphics.DrawPath(pen, path);
+                if (Primary) using (Pen pen = new Pen(Color.FromArgb(140, accent), 1F)) e.Graphics.DrawPath(pen, path);
                 else if (borderColor.A > 0) using (Pen pen = new Pen(borderColor, 1F)) e.Graphics.DrawPath(pen, path);
             }
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;

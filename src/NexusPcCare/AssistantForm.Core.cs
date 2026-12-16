@@ -27,6 +27,13 @@ namespace NexusPcCare
         private readonly RoundedButton sendButton = new RoundedButton();
         private BackgroundWorker diskWorker;
         private DesktopPetForm companion;
+        private readonly WorkSetupService workSetup = new WorkSetupService();
+        private Label workStatusLabel;
+        private Label workDotLabel;
+        private Label workTimeLabel;
+        private Label workHintLabel;
+        private RoundedButton workToggleButton;
+        private bool workBusy;
         private FileScanResult latestTemp;
         private List<FileRecord> latestLarge = new List<FileRecord>();
         private RecycleBinInfo latestRecycle;
@@ -63,6 +70,7 @@ namespace NexusPcCare
                 monitorTimer.Stop();
                 if (diskWorker != null && diskWorker.IsBusy) diskWorker.CancelAsync();
                 if (companion != null && !companion.IsDisposed) companion.Close();
+                workSetup.Shutdown();
                 monitor.Dispose();
             };
         }
@@ -212,6 +220,8 @@ namespace NexusPcCare
             AddSideTool(sidebar, "⧉   Find duplicates", Scale(478), delegate { BeginDuplicateScan(); });
             AddSideTool(sidebar, "ⓘ   System info", Scale(522), delegate { ShowSystemInfo(); });
             AddSideTool(sidebar, "▣   Save report", Scale(566), delegate { SaveHealthReport(); });
+            AddSideTool(sidebar, "▶   Work setup", Scale(610), delegate { ShowWorkSetup(); });
+            sidebar.AutoScroll = true;
             return sidebar;
         }
 
@@ -498,9 +508,10 @@ namespace NexusPcCare
             else if (request.Contains("nvidia") || request.Contains("driver") || request.Contains("gpu")) ShowDrivers();
             else if (request.Contains("startup")) ShowStartup();
             else if (request.Contains("theme") || request.Contains("appearance") || request.Contains("windows setting")) ShowWindowsTools();
+            else if (request.Contains("work setup") || request.Contains("work mode") || request.Contains("focus mode")) ShowWorkSetup();
             else if (request.Contains("pet") || request.Contains("niko") || request.Contains("companion")) ShowCompanionCard();
             else if (request.Contains("what can i clean") || request.Contains("suggest")) BeginFolderAnalysis(false);
-            else AddAssistantText("I can analyze a folder you choose, review temporary files, show CPU/memory use, manage startup items and Windows appearance, check graphics drivers, or put Niko on your desktop, find duplicates, show system info, or save a report. Try a tool on the left or ask for one here.");
+            else AddAssistantText("I can analyze a folder you choose, review temporary files, show CPU/memory use, manage startup items and Windows appearance, check graphics drivers, or put Niko on your desktop, find duplicates, show system info, save a report, or turn on Work setup. Try a tool on the left or ask for one here.");
             suppressEcho = false;
         }
 

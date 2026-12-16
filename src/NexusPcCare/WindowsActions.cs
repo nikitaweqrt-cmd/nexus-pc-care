@@ -328,6 +328,19 @@ namespace NexusPcCare
                     backup.PreviousGuid = current;
                     SaveXml(PowerPath, backup);
                 }
+                return SwitchPowerPlan(guid, out error);
+            }
+            catch (Exception ex) { error = ex.Message; return false; }
+        }
+
+        public static bool SwitchPowerPlan(string guid, out string error)
+        {
+            error = null;
+            if (String.IsNullOrEmpty(guid)) { error = "Choose a power plan first."; return false; }
+            try
+            {
+                string current = GetActivePowerPlanGuid();
+                if (String.Equals(current, guid, StringComparison.OrdinalIgnoreCase)) return true;
                 RunPowerCfg("/setactive " + guid);
                 string after = GetActivePowerPlanGuid();
                 if (!String.Equals(after, guid, StringComparison.OrdinalIgnoreCase))
