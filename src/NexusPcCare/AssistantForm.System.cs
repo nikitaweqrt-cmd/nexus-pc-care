@@ -180,17 +180,10 @@ namespace NexusPcCare
         private void ShowCompanionCard()
         {
             AddUserText("Put Niko on my desktop");
-            AddAssistantCard("Meet Niko", "Niko is a small animated robot. Drag him around, click for a local PC tip, or right-click to hide him or reopen Nexus.", Scale(150), delegate(RoundedPanel card)
+            AddAssistantCard("Meet Niko", "Niko watches disk and memory, pops a warning when things get tight, and accepts file/folder drag-and-drop to show sizes.", Scale(130), delegate(RoundedPanel card)
             {
-                PictureBox picture = new PictureBox();
-                picture.Image = PetArtwork.LoadOpenFrame();
-                picture.SizeMode = PictureBoxSizeMode.Zoom;
-                picture.Location = new Point(Scale(18), Scale(76));
-                picture.Size = new Size(Scale(68), Scale(68));
-                picture.BackColor = Color.Transparent;
-                card.Controls.Add(picture);
-                AddCardButton(card, "Show Niko", Scale(105), Scale(91), Scale(110), delegate { ShowPet(); }, true);
-                AddCardButton(card, "Ask for a tip", Scale(225), Scale(91), Scale(125), delegate { ShowPet(); companion.ShowTip(); }, false);
+                AddCardButton(card, "Show Niko", Scale(18), Scale(76), Scale(110), delegate { ShowPet(); }, true);
+                AddCardButton(card, "Ask for a tip", Scale(138), Scale(76), Scale(125), delegate { ShowPet(); if (companion != null) companion.ShowTip(); }, false);
             });
         }
 
