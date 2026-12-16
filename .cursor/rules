@@ -1,0 +1,89 @@
+# Nexus PC Care — Cursor / Grok rules
+
+## What this project is
+A Windows desktop utility app. C# WinForms, .NET Framework 4.x. No NuGet.
+Single executable, no installer. Runs without admin rights.
+Nothing is sent off the user's PC.
+
+## Stack
+- Language: C# 5 (compiled with csc.exe from .NET Framework 4.x)
+- UI: WinForms only — no WPF, no XAML, no third-party UI libraries
+- Build: `src/NexusPcCare/Build.ps1` (runs csc.exe directly)
+- Output: `outputs/Nexus PC Care.exe`
+
+## C# version constraints — HARD RULES
+These are enforced by the old csc.exe. Break them and the build fails.
+- NO string interpolation: use `String.Format(...)` or `"a" + b + "c"`
+- NO null-conditional operator `?.` — use explicit null checks
+- NO `nameof()` — write the name as a string literal
+- NO auto-property initializers (`public int X { get; set; } = 5;` is banned)
+- NO expression-bodied members (`=> ...` on methods/properties)
+- NO `using static`
+- Ternary, lambdas, LINQ, `var`, anonymous types, `delegate(...)` are all fine
+
+## Project structure
+```
+src/NexusPcCare/
+  AssistantForm.Core.cs      — constructor, layout, navigation
+  AssistantForm.Chat.cs      — chat bubble rendering
+  AssistantForm.Cleanup.cs   — temp/large file scan, recycle bin
+  AssistantForm.Startup.cs   — startup item management
+  AssistantForm.System.cs    — system info, power plans, appearance, drivers
+  Features.cs                — DuplicateFinder, SystemReport (static helpers)
+  CleanupService.cs          — file scan and delete logic
+  MonitorService.cs          — CPU/memory/disk live readings
+  WindowsActions.cs          — startup registry, power plans, appearance
+  DriverService.cs           — WMI graphics device queries
+  NikoForm.cs                — companion robot window (GDI+ drawn)
+  NikoMonitor.cs             — disk/memory watcher, fires alert events
+  DesktopPetForm.cs          — stub that launches NikoForm
+  Theme.cs                   — colors, button styles, label helpers
+  Program.cs                 — entry point (launches AssistantForm)
+  Build.ps1                  — build script
+  app.manifest               — DPI awareness manifest
+```
+
+## Rules for every change
+1. Never delete a file without asking first.
+2. Never show the user an action dialog without letting them cancel.
+3. Never send any data off the PC (no HTTP, no telemetry).
+4. Never require admin rights — no UAC elevation.
+5. All slow work (WMI, file scanning, startup registry, power plans) runs on
+   a BackgroundWorker, never the UI thread.
+6. Cancel must work: every BackgroundWorker checks CancellationPending.
+7. DPI: use `Scale(px)` from AssistantForm.Core.cs for any hardcoded pixel value.
+8. Work on a feature branch, one feature at a time. Never push directly to main.
+
+## Niko (the companion)
+- NikoForm.cs draws everything with GDI+ — no image files.
+- States: Calm, Worried, Scanning, Sleeping (NikoState enum in NikoForm.cs).
+- NikoMonitor.cs fires events when disk > 85% full or memory > 90% for 10s.
+- Bubble buttons: Show me | Later (30 min) | Stop reminding me.
+- Niko never deletes or changes anything — read-only lookout only.
+
+## Theme colors (from Theme.cs)
+- Background: #0a1726
+- Sidebar: #0d1f35
+- CardAlt: #1a2d47
+- Cyan accent: #00e5ff
+- Text: #e2eaf4
+- Muted: #5a7a9a
+
+## How to build
+```powershell
+# From repo root:
+powershell -ExecutionPolicy Bypass -File src\NexusPcCare\Build.ps1
+# Output: outputs\Nexus PC Care.exe
+```
+
+## Branches in flight
+- `improve/phase-1` — merged to main (build fix, split, DPI, threading)
+- `improve/phase-2-niko` — in progress (Niko redesign)
+
+## What's planned next (in order)
+1. Settings page: dark/light theme, language (English/Korean), start Niko with app
+2. Dashboard with live CPU/memory/disk graphs
+3. Duplicate finder with Recycle Bin send (keep at least one copy)
+4. Folder size view
+5. Cleanup history log
+6. More Niko animations
