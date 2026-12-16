@@ -12,9 +12,15 @@ This section records verification performed on the 1.7.0 source and generated ex
 | DPAPI credential round-trip | PASS | Saved, decrypted, compared, and removed a temporary dummy key with current-user DPAPI. An existing saved key would have been left untouched. |
 | Process analyzer | PASS | Local process sampling returned six ranked process readings. |
 | Startup analyzer | PASS | Read-only startup inspection enumerated 19 entries; no startup settings were changed. |
+| Chat, navigation, and new conversation | PASS | Exercised the composer Enter handler with “Show system usage”, rendered the local Monitor command, opened Monitor and Windows Settings, and reset the active chat. |
+| Multiline composer and Shift+Enter handler | PASS | Confirmed multiline input, observed composer growth with eight lines, and verified the Shift+Enter handler preserved the draft instead of sending it. Physical keyboard delivery and line insertion were not simulated. |
+| Sidebar animation | PASS | Exercised collapse and expansion and verified both states after the animation interval. |
+| Responsive composer bounds | PASS | Resized the live form to 900×600, 1100×700, 1366×768, and 1920×1080; the composer remained within its parent at each size. |
+| Welcome-screen visual check | PASS | Captured and inspected the 900×600 welcome screen; navigation, suggestions, header, and composer remained visible without apparent clipping. |
+| New feature chat routes | PASS | VirusTotal scanner card, storage analyzer, smart startup analysis, process analyzer, PC health summary, hardware dashboard, and activity history routes each rendered; local workers completed. No VirusTotal request or upload was made. |
 | VirusTotal live lookup | NOT RUN | No live request was made; this requires a configured key and sends the selected file hash to VirusTotal after explicit confirmation. |
 | VirusTotal file upload and remote polling | NOT RUN | No file was uploaded. Upload requires explicit confirmation and may make the submitted file available through VirusTotal's dataset. |
-| UI interaction, animation, resizing, DPI, and full feature regression | NOT RUN | No automated interactive regression suite was available in this run. The prior 1.6.0 interaction checks below are historical and do not verify 1.7.0. |
+| Full regression and 125%/150% DPI | PARTIAL | The checks above cover safe UI paths only. Multi-DPI testing and the complete 1.7.0 regression matrix remain unverified; 1.6.0 results below are historical only. |
 | System-changing or destructive operations | NOT RUN | No cleanup, registry change, Windows appearance/power-plan change, Work Setup mutation, or file deletion was performed. |
 
 ## Historical 1.6.0 baseline
