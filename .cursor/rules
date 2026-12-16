@@ -1,5 +1,31 @@
 # Nexus PC Care — Cursor / Grok rules
 
+## WHO OWNS WHAT — READ THIS FIRST
+
+This project has two AI contributors. Stepping on each other's work breaks the build.
+
+### Cursor (you) owns:
+- Work Setup feature (`WorkSetupService.cs`, the Work Setup page in AssistantForm)
+- UI animation pass: sparkline bars on metric cards, value transitions, hover glow, sidebar indicator
+- Any new feature branch starting with `improve/phase-3-*`
+
+### nexus pc bot owns (DO NOT TOUCH these without checking first):
+- `NikoForm.cs` and `NikoMonitor.cs` — Niko is being redesigned with a new sprite system. The bot is replacing the GDI+ drawing with an 8-bit animated sprite sheet. Do not rewrite NikoForm.cs. If you need to call into it (e.g. to change Niko's state), only call the public methods already defined there.
+- `DesktopPetForm.cs` — stub managed by the bot
+- `AssistantForm.Core.cs` — layout and navigation wiring
+- `Theme.cs` — color definitions; you may READ but not change
+- `Program.cs` — entry point; do not change
+- `app.manifest` — DPI manifest; do not change
+- The `improve/phase-2-niko` branch — that is the bot's branch
+
+### Safe to edit (Cursor's lane):
+- `AssistantForm.Chat.cs`, `AssistantForm.Cleanup.cs`, `AssistantForm.Startup.cs`, `AssistantForm.System.cs` — adding new pages or features
+- `MonitorService.cs` — only to add new reading methods, not to change existing ones
+- `WindowsActions.cs` — only to add new methods for Work Setup
+- New files you create yourself
+
+### When in doubt: create a new file. Do not rewrite an existing one.
+
 ## What this project is
 A Windows desktop utility app. C# WinForms, .NET Framework 4.x. No NuGet.
 Single executable, no installer. Runs without admin rights.
@@ -78,7 +104,8 @@ powershell -ExecutionPolicy Bypass -File src\NexusPcCare\Build.ps1
 
 ## Branches in flight
 - `improve/phase-1` — merged to main (build fix, split, DPI, threading)
-- `improve/phase-2-niko` — in progress (Niko redesign)
+- `improve/phase-2-niko` — nexus pc bot's branch (Niko sprite redesign) — DO NOT TOUCH
+- `improve/phase-3-worksetup` — YOUR branch (Work Setup + UI alive pass)
 
 ## What's planned next (in order)
 1. Settings page: dark/light theme, language (English/Korean), start Niko with app
