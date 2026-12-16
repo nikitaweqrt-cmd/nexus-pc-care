@@ -1,10 +1,10 @@
-# Clean 1.7.0
+# Clean 1.6.1
 
 Clean is a local-first Windows PC-care utility built around a compact chat workspace. It uses the existing Nexus PC Care codebase and keeps its Windows restoration data under `%LOCALAPPDATA%\NexusPcCare`. The new VirusTotal integration is opt-in: it sends a selected file's SHA-256 only after confirmation, and uploads a file only after a separate confirmation.
 
 ## Run
 
-Build the executable or open `src\NexusPcCare\dist\Clean v1.7.0.exe`. No installer, administrator access, NuGet packages, or network access to build are required. Windows 10 and 11 are supported.
+Build the executable or open `src\NexusPcCare\dist\Clean v1.6.1.exe`. No installer, administrator access, NuGet packages, or network access to build are required. Windows 10 and 11 are supported.
 
 ## Features
 
@@ -34,7 +34,7 @@ From the repository root, run:
 
 Or double-click `src\NexusPcCare\Build.bat`. The scripts use the installed .NET Framework `csc.exe` compiler and build top-level C# sources into `src\NexusPcCare\dist`. The project targets WinForms and .NET Framework, uses C# 5-compatible syntax, and has no NuGet dependencies. The executable is unsigned, so SmartScreen may show an unknown-publisher warning.
 
-## Version 1.7.0
+## Version 1.6.1
 
 - Added VirusTotal API v3 hash lookup and explicit file-upload flow, with DPAPI-protected local credentials, cancellation, bounded polling, rate limiting, and report details.
 - Added local process, startup-target, storage, hardware/health, file-integrity, and activity-history analysis.

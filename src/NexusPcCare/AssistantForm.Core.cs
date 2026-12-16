@@ -388,7 +388,7 @@ namespace NexusPcCare
             });
             nikoNavigation = AddNavButton(sidebar, tips, "niko", "Niko", 0, delegate { ShowCompanionCard(); });
             localStatus = new Label();
-            localStatus.Text = "LOCAL ONLY · V1.7.0";
+            localStatus.Text = "LOCAL ONLY · V1.6.1";
             localStatus.ForeColor = ChatPalette.Quiet;
             localStatus.Font = UiTypography.CaptionFont;
             localStatus.Location = new Point(Scale(14), 0);
@@ -474,7 +474,7 @@ namespace NexusPcCare
             }
             if (localStatus != null)
             {
-                localStatus.Text = sidebarCollapsed ? "1.7" : "LOCAL ONLY · V1.7.0";
+                localStatus.Text = sidebarCollapsed ? "1.6.1" : "LOCAL ONLY · V1.6.1";
                 localStatus.TextAlign = sidebarCollapsed ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
                 localStatus.Left = Scale(12);
                 localStatus.Top = height - Scale(30);

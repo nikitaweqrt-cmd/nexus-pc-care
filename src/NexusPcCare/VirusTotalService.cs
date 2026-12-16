@@ -413,7 +413,7 @@ namespace NexusPcCare
             request.Method = method;
             request.Headers["x-apikey"] = apiKey;
             request.Accept = "application/json";
-            request.UserAgent = "Clean-PC-Care/1.7";
+            request.UserAgent = "Clean-PC-Care/1.6.1";
             request.Timeout = timeout;
             request.ReadWriteTimeout = timeout;
             request.KeepAlive = false;

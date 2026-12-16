@@ -1,4 +1,4 @@
-﻿param([string]$OutputName = 'Clean v1.7.0.exe')
+﻿param([string]$OutputName = 'Clean v1.6.1.exe')
 $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outputDir = Join-Path $projectDir 'dist'
